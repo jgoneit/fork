@@ -172,8 +172,18 @@ class TravelPlanTest {
     }
 
     @Test
-    void rejectsStartDatesOutsideTheSupportedPersistenceRange() {
-        assertThatThrownBy(() -> plan(TravelPlan.MIN_START_DATE.minusDays(1), 1))
+    void acceptsExtendedYearsAndRejectsOnlyDatesOutsideTheFinitePersistenceRange() {
+        assertThat(plan(LocalDate.of(10_000, 1, 1), 1).getStartDate())
+                .isEqualTo(LocalDate.of(10_000, 1, 1));
+        assertThat(plan(TravelPlan.MIN_ROUND_TRIP_START_DATE, 1).getStartDate())
+                .isEqualTo(TravelPlan.MIN_ROUND_TRIP_START_DATE);
+        assertThat(plan(TravelPlan.MAX_ROUND_TRIP_START_DATE, 1).getStartDate())
+                .isEqualTo(TravelPlan.MAX_ROUND_TRIP_START_DATE);
+
+        assertThatThrownBy(() -> plan(
+                TravelPlan.MIN_ROUND_TRIP_START_DATE.minusDays(1),
+                1
+        ))
                 .isInstanceOf(PlanningException.class)
                 .satisfies(exception -> {
                     PlanningException invalidDate = (PlanningException) exception;
@@ -186,7 +196,7 @@ class TravelPlanTest {
         long revision = plan.getContentRevision();
 
         assertThatThrownBy(() -> plan.changeStartDate(
-                TravelPlan.MAX_START_DATE.plusDays(1),
+                TravelPlan.MAX_ROUND_TRIP_START_DATE.plusDays(1),
                 CREATED_AT.plusSeconds(1)
         ))
                 .isInstanceOf(PlanningException.class)

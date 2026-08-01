@@ -14,6 +14,7 @@ import jakarta.persistence.Transient;
 import jakarta.persistence.Version;
 import org.springframework.data.domain.Persistable;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -29,8 +30,13 @@ public class TravelPlan implements Persistable<UUID> {
 
     public static final int MAX_DAY_COUNT = 365;
 
-    static final LocalDate MIN_START_DATE = LocalDate.of(1, 1, 1);
-    static final LocalDate MAX_START_DATE = LocalDate.of(9999, 12, 31);
+    /*
+     * These are finite Hibernate/pgJDBC/PostgreSQL round-trip bounds, not
+     * product rules about which travel years are meaningful. In particular,
+     * extended ISO years such as 10000 remain valid scheduling metadata.
+     */
+    static final LocalDate MIN_ROUND_TRIP_START_DATE = LocalDate.of(1, 1, 1);
+    static final LocalDate MAX_ROUND_TRIP_START_DATE = LocalDate.of(5_874_897, 12, 31);
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
@@ -86,8 +92,8 @@ public class TravelPlan implements Persistable<UUID> {
         this.title = requireText(title, "title", 160);
         this.destination = requireText(destination, "destination", 160);
         this.zoneId = validateZoneId(zoneId);
-        this.startDate = validateStartDate(startDate);
         validateDayCount(dayCount);
+        this.startDate = validateStartDate(startDate, dayCount);
         this.contentRevision = 1;
         this.createdAt = Objects.requireNonNull(now, "now must not be null");
         this.updatedAt = now;
@@ -172,7 +178,7 @@ public class TravelPlan implements Persistable<UUID> {
     }
 
     public boolean changeStartDate(LocalDate newStartDate, Instant now) {
-        LocalDate validatedStartDate = validateStartDate(newStartDate);
+        LocalDate validatedStartDate = validateStartDate(newStartDate, days.size());
         if (startDate.equals(validatedStartDate)) {
             return false;
         }
@@ -285,12 +291,21 @@ public class TravelPlan implements Persistable<UUID> {
         }
     }
 
-    private static LocalDate validateStartDate(LocalDate value) {
+    private static LocalDate validateStartDate(LocalDate value, int dayCount) {
         LocalDate startDate = Objects.requireNonNull(value, "startDate must not be null");
-        if (startDate.isBefore(MIN_START_DATE) || startDate.isAfter(MAX_START_DATE)) {
+        if (startDate.isBefore(MIN_ROUND_TRIP_START_DATE)
+                || startDate.isAfter(MAX_ROUND_TRIP_START_DATE)) {
             throw invalid(
                     "invalid_start_date",
-                    "startDate must be between 0001-01-01 and 9999-12-31"
+                    "startDate must round-trip exactly as a finite persisted date"
+            );
+        }
+        try {
+            startDate.plusDays(dayCount - 1L);
+        } catch (DateTimeException exception) {
+            throw invalid(
+                    "invalid_start_date",
+                    "startDate must support every relative day in the travel plan"
             );
         }
         return startDate;

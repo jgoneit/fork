@@ -190,6 +190,67 @@ class PublishedPlanIntegrationTest {
     }
 
     @Test
+    void roundTripsExtendedYearsAcrossPublicationAndFork() {
+        OwnerId author = new OwnerId(UUID.randomUUID());
+        OwnerId remixer = new OwnerId(UUID.randomUUID());
+        PlaceDetails place = places.register(new RegisterPlaceCommand(
+                "Extended-year place",
+                null,
+                null,
+                null
+        ));
+        TravelPlanResult draft = plans.create(new CreateTravelPlanCommand(
+                author,
+                "Relative itinerary",
+                "Seoul",
+                "Asia/Seoul",
+                LocalDate.of(10_000, 1, 1),
+                2
+        ));
+        TravelPlanResult authored = plans.addPlanItem(new AddPlanItemCommand(
+                author,
+                draft.planId(),
+                draft.version(),
+                1,
+                place.id(),
+                null,
+                null
+        ));
+
+        PublishTravelPlanResult published = sharedPlans.publish(new PublishTravelPlanCommand(
+                author,
+                authored.planId(),
+                authored.version()
+        ));
+        PublishedPlanResult shared = sharedPlans.getShared(
+                published.publication().shareToken()
+        );
+
+        assertThat(shared.plan().startDate()).isEqualTo(LocalDate.of(10_000, 1, 1));
+        assertThat(shared.plan().days())
+                .extracting(TravelDayResult::date)
+                .containsExactly(
+                        LocalDate.of(10_000, 1, 1),
+                        LocalDate.of(10_000, 1, 2)
+                );
+
+        ForkedTravelPlanResult forked = sharedPlans.fork(new ForkTravelPlanCommand(
+                remixer,
+                published.publication().shareToken(),
+                LocalDate.of(10_001, 12, 31),
+                "extended-year-fork"
+        ));
+
+        assertThat(forked.plan().startDate()).isEqualTo(LocalDate.of(10_001, 12, 31));
+        assertThat(forked.plan().days())
+                .extracting(TravelDayResult::date)
+                .containsExactly(
+                        LocalDate.of(10_001, 12, 31),
+                        LocalDate.of(10_002, 1, 1)
+                );
+    }
+
+    @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void serializesConcurrentPublicationAndForkIdempotency() throws Exception {
         OwnerId author = new OwnerId(UUID.randomUUID());

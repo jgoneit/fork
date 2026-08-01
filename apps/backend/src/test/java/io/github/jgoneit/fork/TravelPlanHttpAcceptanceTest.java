@@ -128,7 +128,7 @@ class TravelPlanHttpAcceptanceTest {
                   "title": "Distant trip",
                   "destination": "Seoul",
                   "zoneId": "Asia/Seoul",
-                  "startDate": "+10000-01-01",
+                  "startDate": "+6000000-01-01",
                   "dayCount": 1
                 }
                 """,
@@ -371,7 +371,7 @@ class TravelPlanHttpAcceptanceTest {
                 "PUT",
                 "/api/v1/plans/%s/start-date".formatted(sourcePlanId),
                 """
-                {"startDate": "+10000-01-01"}
+                {"startDate": "+6000000-01-01"}
                 """,
                 Map.of(OWNER_HEADER, author, "If-Match", sourceEtag)
         );
@@ -543,6 +543,43 @@ class TravelPlanHttpAcceptanceTest {
                 Map.of()
         );
         assertProblem(invalidToken, 404, "shared_plan_not_found");
+    }
+
+    @Test
+    void acceptsExtendedCalendarYearsAsSchedulingMetadata() throws Exception {
+        String owner = UUID.randomUUID().toString();
+
+        HttpResponse<String> created = request(
+                "POST",
+                "/api/v1/plans",
+                """
+                {
+                  "title": "Relative itinerary",
+                  "destination": "Seoul",
+                  "zoneId": "Asia/Seoul",
+                  "startDate": "+10000-01-01",
+                  "dayCount": 2
+                }
+                """,
+                Map.of(OWNER_HEADER, owner)
+        );
+
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(jsonString(created, "$.startDate")).isEqualTo("+10000-01-01");
+        assertThat(jsonString(created, "$.days[1].date")).isEqualTo("+10000-01-02");
+
+        HttpResponse<String> moved = request(
+                "PUT",
+                "/api/v1/plans/%s/start-date".formatted(jsonString(created, "$.planId")),
+                """
+                {"startDate": "+10001-12-31"}
+                """,
+                Map.of(OWNER_HEADER, owner, "If-Match", etag(created))
+        );
+
+        assertThat(moved.statusCode()).isEqualTo(200);
+        assertThat(jsonString(moved, "$.startDate")).isEqualTo("+10001-12-31");
+        assertThat(jsonString(moved, "$.days[1].date")).isEqualTo("+10002-01-01");
     }
 
     private HttpResponse<String> request(
