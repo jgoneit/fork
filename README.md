@@ -1,15 +1,28 @@
 # fork
 Fork someone else's travel plan and make it yours.
 
+## Repository layout
+
+```text
+apps/
+├── backend/   # Spring Boot API and its Gradle/Docker build
+└── frontend/  # Frontend application workspace
+compose.yaml   # Repository-level local orchestration
+```
+
+Each application owns its build files and source tree. Repository-level files
+coordinate the applications without making either application the repository
+root.
+
 ## Docker-only development
 
 Docker is the only local prerequisite. Java, Gradle, and PostgreSQL run in
 containers.
 
-Run the full test suite:
+Run the backend test suite:
 
 ```bash
-docker compose run --rm test
+docker compose run --rm backend-test
 ```
 
 Build and start the API with PostgreSQL:
@@ -22,7 +35,7 @@ curl --fail http://localhost:8080/actuator/health
 Run another Gradle task without installing Java or Gradle:
 
 ```bash
-docker compose run --rm test dependencyInsight \
+docker compose run --rm backend-test dependencyInsight \
   --dependency junit-jupiter-api \
   --configuration testRuntimeClasspath
 ```
@@ -39,10 +52,10 @@ Remove the database and Gradle cache volumes as well:
 docker compose down --volumes
 ```
 
-`APP_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` can be
+`BACKEND_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` can be
 overridden through environment variables.
 
-The `test` service mounts the Docker daemon socket so Testcontainers can start
-isolated PostgreSQL instances. The application service never receives that
+The `backend-test` service mounts the Docker daemon socket so Testcontainers can
+start isolated PostgreSQL instances. The backend service never receives that
 socket. If the daemon uses a non-default socket, set `DOCKER_SOCKET` to its
-absolute path before running the test service.
+absolute path before running the backend test service.

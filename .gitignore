@@ -1,6 +1,11 @@
 # Compiled class file
 *.class
 
+# Frontend dependencies and build output
+node_modules/
+dist/
+coverage/
+
 # Log file
 *.log
 
@@ -12,7 +17,7 @@
 
 # Package Files #
 *.jar
-!gradle/wrapper/gradle-wrapper.jar
+!**/gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear

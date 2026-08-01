@@ -17,9 +17,9 @@ services:
       retries: 10
       start_period: 10s
 
-  app:
+  backend:
     build:
-      context: .
+      context: ./apps/backend
       target: runtime
     environment:
       DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-fork}
@@ -30,7 +30,7 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:8080"
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     init: true
     read_only: true
     tmpfs:
@@ -40,7 +40,7 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  test:
+  backend-test:
     profiles:
       - tools
     image: eclipse-temurin:25.0.3_9-jdk-alpine
@@ -52,7 +52,7 @@ services:
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:
-      - .:/source:ro
+      - ./apps/backend:/source:ro
       - gradle-project-cache:/workspace/.gradle
       - gradle-cache:/gradle-cache
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
