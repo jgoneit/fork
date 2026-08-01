@@ -14,7 +14,10 @@ import io.github.jgoneit.fork.planning.TravelPlanFacade;
 import io.github.jgoneit.fork.planning.TravelPlanId;
 import io.github.jgoneit.fork.planning.TravelPlanResult;
 import io.github.jgoneit.fork.planning.internal.PlanningException;
+import io.github.jgoneit.fork.planning.internal.domain.TravelPlan;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -213,7 +216,7 @@ public class TravelPlanController {
             @NotBlank @Size(max = 160) String destination,
             @NotBlank @Size(max = 64) String zoneId,
             @NotNull LocalDate startDate,
-            int dayCount
+            @Min(1) @Max(TravelPlan.MAX_DAY_COUNT) int dayCount
     ) {
     }
 

@@ -27,6 +27,11 @@ import java.util.UUID;
 @Table(name = "travel_plans")
 public class TravelPlan implements Persistable<UUID> {
 
+    public static final int MAX_DAY_COUNT = 365;
+
+    static final LocalDate MIN_START_DATE = LocalDate.of(1, 1, 1);
+    static final LocalDate MAX_START_DATE = LocalDate.of(9999, 12, 31);
+
     @Id
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
@@ -81,10 +86,8 @@ public class TravelPlan implements Persistable<UUID> {
         this.title = requireText(title, "title", 160);
         this.destination = requireText(destination, "destination", 160);
         this.zoneId = validateZoneId(zoneId);
-        this.startDate = Objects.requireNonNull(startDate, "startDate must not be null");
-        if (dayCount < 1) {
-            throw invalid("invalid_day_count", "dayCount must be at least 1");
-        }
+        this.startDate = validateStartDate(startDate);
+        validateDayCount(dayCount);
         this.contentRevision = 1;
         this.createdAt = Objects.requireNonNull(now, "now must not be null");
         this.updatedAt = now;
@@ -169,11 +172,11 @@ public class TravelPlan implements Persistable<UUID> {
     }
 
     public boolean changeStartDate(LocalDate newStartDate, Instant now) {
-        Objects.requireNonNull(newStartDate, "startDate must not be null");
-        if (startDate.equals(newStartDate)) {
+        LocalDate validatedStartDate = validateStartDate(newStartDate);
+        if (startDate.equals(validatedStartDate)) {
             return false;
         }
-        startDate = newStartDate;
+        startDate = validatedStartDate;
         markChanged(now);
         return true;
     }
@@ -279,6 +282,26 @@ public class TravelPlan implements Persistable<UUID> {
             return zoneId;
         } catch (java.time.DateTimeException exception) {
             throw invalidRequest("invalid_zone_id", "zoneId must be a valid IANA time zone");
+        }
+    }
+
+    private static LocalDate validateStartDate(LocalDate value) {
+        LocalDate startDate = Objects.requireNonNull(value, "startDate must not be null");
+        if (startDate.isBefore(MIN_START_DATE) || startDate.isAfter(MAX_START_DATE)) {
+            throw invalid(
+                    "invalid_start_date",
+                    "startDate must be between 0001-01-01 and 9999-12-31"
+            );
+        }
+        return startDate;
+    }
+
+    private static void validateDayCount(int dayCount) {
+        if (dayCount < 1 || dayCount > MAX_DAY_COUNT) {
+            throw invalid(
+                    "invalid_day_count",
+                    "dayCount must be between 1 and " + MAX_DAY_COUNT
+            );
         }
     }
 
