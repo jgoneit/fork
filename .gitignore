@@ -9,6 +9,11 @@ coverage/
 # Log file
 *.log
 
+# Local environment and secret files
+.env
+.env.*
+!.env.example
+
 # BlueJ files
 *.ctxt
 

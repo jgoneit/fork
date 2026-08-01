@@ -1,10 +1,11 @@
 spring:
   application:
     name: fork
-  datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/fork}
-    username: ${DATABASE_USERNAME:fork}
-    password: ${DATABASE_PASSWORD:fork}
+  config:
+    import: "optional:configtree:${VAULT_CREDENTIALS_DIR:/run/secrets/vault/}"
+  cloud:
+    vault:
+      enabled: false
   flyway:
     enabled: true
   jpa:
