@@ -32,6 +32,16 @@ docker compose up --build --wait
 curl --fail http://localhost:8080/actuator/health
 ```
 
+OpenAPI documentation is enabled in every environment by default:
+
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- OpenAPI JSON: `http://localhost:8080/v3/api-docs`
+- OpenAPI YAML: `http://localhost:8080/v3/api-docs.yaml`
+
+Swagger UI is configured as a read-only API explorer, so request submission is
+disabled. To disable the documentation endpoints for a deployment, set both
+`SPRINGDOC_API_DOCS_ENABLED=false` and `SPRINGDOC_SWAGGER_UI_ENABLED=false`.
+
 Run another Gradle task without installing Java or Gradle:
 
 ```bash
