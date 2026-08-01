@@ -30,6 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TravelPlanHttpAcceptanceTest {
 
     private static final String OWNER_HEADER = "X-Demo-Owner-Id";
+    private static final String EXTENDED_DATE_PATTERN =
+            "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$";
     private static final Set<String> HTTP_METHODS = Set.of(
             "get", "put", "post", "delete", "options", "head", "patch", "trace"
     );
@@ -154,9 +156,11 @@ class TravelPlanHttpAcceptanceTest {
         assertProblemResponsesUseProblemJson(operations);
         assertDocumentedErrorCodes(operations, "400", "404", "409", "412", "422", "428");
         assertUuidParametersAreStrings(operations);
-        assertUuidSchemaPropertiesAreStrings(
-                objectMap(JsonPath.read(response.body(), "$.components.schemas"))
+        Map<String, Object> schemas = objectMap(
+                JsonPath.read(response.body(), "$.components.schemas")
         );
+        assertUuidSchemaPropertiesAreStrings(schemas);
+        assertExtendedDateSchemasAreStrings(schemas);
 
         assertThat(response.body().toLowerCase(Locale.ROOT))
                 .doesNotContain(
@@ -913,6 +917,46 @@ class TravelPlanHttpAcceptanceTest {
 
         assertThat(documentedUuidProperties)
                 .containsExactlyInAnyOrderElementsOf(expectedUuidProperties);
+    }
+
+    private static void assertExtendedDateSchemasAreStrings(Map<String, Object> schemas) {
+        Set<String> expectedDateProperties = Set.of(
+                "ChangeStartDateRequest.startDate",
+                "CreatePlanRequest.startDate",
+                "DayResponse.date",
+                "ForkSharedPlanRequest.startDate",
+                "PlanResponse.startDate",
+                "PublishedPlanSnapshot.startDate",
+                "TravelDay.date"
+        );
+        Set<String> documentedDateProperties = new HashSet<>();
+
+        schemas.forEach((schemaName, schemaValue) -> {
+            Map<String, Object> properties = objectMap(
+                    objectMap(schemaValue).getOrDefault("properties", Map.of())
+            );
+            properties.forEach((propertyName, propertyValue) -> {
+                String qualifiedName = schemaName + "." + propertyName;
+                if (!expectedDateProperties.contains(qualifiedName)) {
+                    return;
+                }
+
+                Map<String, Object> propertySchema = objectMap(propertyValue);
+                assertThat(propertySchema.get("type"))
+                        .as("OpenAPI type for %s", qualifiedName)
+                        .isEqualTo("string");
+                assertThat(propertySchema)
+                        .as("OpenAPI format for extended date %s", qualifiedName)
+                        .doesNotContainKey("format");
+                assertThat(propertySchema.get("pattern"))
+                        .as("OpenAPI pattern for %s", qualifiedName)
+                        .isEqualTo(EXTENDED_DATE_PATTERN);
+                documentedDateProperties.add(qualifiedName);
+            });
+        });
+
+        assertThat(documentedDateProperties)
+                .containsExactlyInAnyOrderElementsOf(expectedDateProperties);
     }
 
     @SuppressWarnings("unchecked")
