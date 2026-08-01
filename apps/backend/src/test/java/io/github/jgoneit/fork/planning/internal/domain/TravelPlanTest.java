@@ -157,6 +157,48 @@ class TravelPlanTest {
     }
 
     @Test
+    void rejectsDayCountBeforeAllocatingOutsideTheSupportedRange() {
+        assertThatThrownBy(() -> plan(
+                LocalDate.of(2028, 1, 1),
+                TravelPlan.MAX_DAY_COUNT + 1
+        ))
+                .isInstanceOf(PlanningException.class)
+                .satisfies(exception -> {
+                    PlanningException invalidDayCount = (PlanningException) exception;
+                    assertThat(invalidDayCount.kind())
+                            .isEqualTo(PlanningException.Kind.UNPROCESSABLE);
+                    assertThat(invalidDayCount.code()).isEqualTo("invalid_day_count");
+                });
+    }
+
+    @Test
+    void rejectsStartDatesOutsideTheSupportedPersistenceRange() {
+        assertThatThrownBy(() -> plan(TravelPlan.MIN_START_DATE.minusDays(1), 1))
+                .isInstanceOf(PlanningException.class)
+                .satisfies(exception -> {
+                    PlanningException invalidDate = (PlanningException) exception;
+                    assertThat(invalidDate.kind())
+                            .isEqualTo(PlanningException.Kind.UNPROCESSABLE);
+                    assertThat(invalidDate.code()).isEqualTo("invalid_start_date");
+                });
+
+        TravelPlan plan = plan(LocalDate.of(2028, 1, 1), 1);
+        long revision = plan.getContentRevision();
+
+        assertThatThrownBy(() -> plan.changeStartDate(
+                TravelPlan.MAX_START_DATE.plusDays(1),
+                CREATED_AT.plusSeconds(1)
+        ))
+                .isInstanceOf(PlanningException.class)
+                .satisfies(exception -> {
+                    PlanningException invalidDate = (PlanningException) exception;
+                    assertThat(invalidDate.code()).isEqualTo("invalid_start_date");
+                });
+        assertThat(plan.getStartDate()).isEqualTo(LocalDate.of(2028, 1, 1));
+        assertThat(plan.getContentRevision()).isEqualTo(revision);
+    }
+
+    @Test
     void initialCopyKeepsOneRevisionAndRejectsMutationAfterPersistenceMarker() {
         TravelPlan plan = plan(LocalDate.of(2028, 1, 1), 1);
         plan.addInitialItem(

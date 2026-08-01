@@ -104,6 +104,38 @@ class TravelPlanHttpAcceptanceTest {
         );
         assertProblem(invalidZone, 400, "invalid_zone_id");
 
+        HttpResponse<String> excessiveDayCount = request(
+                "POST",
+                "/api/v1/plans",
+                """
+                {
+                  "title": "Unbounded trip",
+                  "destination": "Seoul",
+                  "zoneId": "Asia/Seoul",
+                  "startDate": "2028-02-28",
+                  "dayCount": 366
+                }
+                """,
+                Map.of(OWNER_HEADER, author)
+        );
+        assertProblem(excessiveDayCount, 400, "invalid_request");
+
+        HttpResponse<String> unsupportedCreateDate = request(
+                "POST",
+                "/api/v1/plans",
+                """
+                {
+                  "title": "Distant trip",
+                  "destination": "Seoul",
+                  "zoneId": "Asia/Seoul",
+                  "startDate": "+10000-01-01",
+                  "dayCount": 1
+                }
+                """,
+                Map.of(OWNER_HEADER, author)
+        );
+        assertProblem(unsupportedCreateDate, 422, "invalid_start_date");
+
         HttpResponse<String> createResponse = request(
                 "POST",
                 "/api/v1/plans",
@@ -239,6 +271,19 @@ class TravelPlanHttpAcceptanceTest {
         );
         assertProblem(missingIdempotencyKey, 400, "idempotency_key_required");
 
+        HttpResponse<String> unsupportedForkDate = request(
+                "POST",
+                "/api/v1/shared-plans/%s/forks".formatted(firstShareToken),
+                """
+                {"startDate": "0000-12-31"}
+                """,
+                Map.of(
+                        OWNER_HEADER, remixer,
+                        "Idempotency-Key", "unsupported-fork-date"
+                )
+        );
+        assertProblem(unsupportedForkDate, 422, "invalid_start_date");
+
         HttpResponse<String> forked = request(
                 "POST",
                 "/api/v1/shared-plans/%s/forks".formatted(firstShareToken),
@@ -321,6 +366,16 @@ class TravelPlanHttpAcceptanceTest {
                 )
         );
         assertProblem(idempotencyConflict, 409, "idempotency_key_conflict");
+
+        HttpResponse<String> unsupportedStartDateChange = request(
+                "PUT",
+                "/api/v1/plans/%s/start-date".formatted(sourcePlanId),
+                """
+                {"startDate": "+10000-01-01"}
+                """,
+                Map.of(OWNER_HEADER, author, "If-Match", sourceEtag)
+        );
+        assertProblem(unsupportedStartDateChange, 422, "invalid_start_date");
 
         HttpResponse<String> movedSource = request(
                 "PUT",
