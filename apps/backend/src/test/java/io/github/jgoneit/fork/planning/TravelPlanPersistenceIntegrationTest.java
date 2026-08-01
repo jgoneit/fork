@@ -8,6 +8,8 @@ import io.github.jgoneit.fork.planning.internal.persistence.TravelPlanRepository
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -53,6 +55,9 @@ class TravelPlanPersistenceIntegrationTest {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Test
     void persistsReordersAndMovesAPlanAgainstPostgresql() {
@@ -157,6 +162,58 @@ class TravelPlanPersistenceIntegrationTest {
                         io.github.jgoneit.fork.planning.internal.PlanningException.Kind
                                 .PRECONDITION_FAILED
                 ));
+    }
+
+    @Test
+    void roundTripsExtendedYearsAndRejectsInfiniteDatabaseDates() {
+        OwnerId ownerId = new OwnerId(UUID.randomUUID());
+        TravelPlanResult created = plans.create(new CreateTravelPlanCommand(
+                ownerId,
+                "Relative itinerary",
+                "Seoul",
+                "Asia/Seoul",
+                LocalDate.of(10_000, 1, 1),
+                2
+        ));
+
+        assertThat(plans.get(ownerId, created.planId()).startDate())
+                .isEqualTo(LocalDate.of(10_000, 1, 1));
+
+        TravelPlanResult lowerBoundary = plans.create(new CreateTravelPlanCommand(
+                ownerId,
+                "Lower persistence boundary",
+                "Seoul",
+                "Asia/Seoul",
+                LocalDate.of(1, 1, 1),
+                1
+        ));
+        assertThat(plans.get(ownerId, lowerBoundary.planId()).startDate())
+                .isEqualTo(LocalDate.of(1, 1, 1));
+
+        TravelPlanResult moved = plans.changeStartDate(new ChangeStartDateCommand(
+                ownerId,
+                created.planId(),
+                created.version(),
+                LocalDate.of(10_001, 12, 31)
+        ));
+        assertThat(plans.get(ownerId, created.planId()).startDate())
+                .isEqualTo(LocalDate.of(10_001, 12, 31));
+
+        TravelPlanResult upperBoundary = plans.create(new CreateTravelPlanCommand(
+                ownerId,
+                "Persistence boundary",
+                "Seoul",
+                "Asia/Seoul",
+                LocalDate.of(5_874_897, 12, 31),
+                1
+        ));
+        assertThat(plans.get(ownerId, upperBoundary.planId()).startDate())
+                .isEqualTo(LocalDate.of(5_874_897, 12, 31));
+
+        assertThatThrownBy(() -> jdbc.update(
+                "UPDATE travel_plans SET start_date = 'infinity'::date WHERE id = ?",
+                moved.planId().value()
+        )).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
