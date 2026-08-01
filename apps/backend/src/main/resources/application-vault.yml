@@ -1,0 +1,9 @@
+spring:
+  config:
+    import: vault:///secret/fork
+  cloud:
+    vault:
+      enabled: true
+      uri: ${VAULT_ADDR}
+      authentication: APPROLE
+      fail-fast: true

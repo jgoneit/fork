@@ -1,13 +1,69 @@
 services:
+  vault:
+    image: hashicorp/vault:2.0.3
+    command:
+      - server
+    environment:
+      SKIP_SETCAP: "1"
+      VAULT_ADDR: http://127.0.0.1:8200
+    volumes:
+      - ./ops/vault/vault.hcl:/vault/config/vault.hcl:ro
+      - vault-data:/vault/file
+    healthcheck:
+      test:
+        - CMD
+        - vault
+        - status
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  vault-bootstrap:
+    image: hashicorp/vault:2.0.3
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - /vault/bootstrap/bootstrap.sh
+    environment:
+      VAULT_ADDR: http://vault:8200
+      POSTGRES_DB: ${POSTGRES_DB:-fork}
+      POSTGRES_USER: ${POSTGRES_USER:-fork}
+    volumes:
+      - ./ops/vault/bootstrap.sh:/vault/bootstrap/bootstrap.sh:ro
+      - ./ops/vault/fork-backend-policy.hcl:/vault/bootstrap/fork-backend-policy.hcl:ro
+      - vault-bootstrap-state:/vault/bootstrap/state
+      - vault-app-credentials:/vault/bootstrap/vault-credentials
+      - postgres-credentials:/vault/bootstrap/postgres-credentials
+      - postgres-data:/vault/bootstrap/postgres-data:ro
+    depends_on:
+      vault:
+        condition: service_started
+    restart: "no"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+
   db:
     image: postgres:18.4-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-fork}
       POSTGRES_USER: ${POSTGRES_USER:-fork}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fork}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
     volumes:
       - postgres-data:/var/lib/postgresql
+      - postgres-credentials:/run/secrets:ro
     shm_size: 128mb
+    depends_on:
+      vault-bootstrap:
+        condition: service_completed_successfully
     healthcheck:
       test:
         - CMD-SHELL
@@ -22,19 +78,22 @@ services:
       context: ./apps/backend
       target: runtime
     environment:
-      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-fork}
-      DATABASE_USERNAME: ${POSTGRES_USER:-fork}
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-fork}
+      SPRING_PROFILES_ACTIVE: vault
+      VAULT_ADDR: http://vault:8200
       TZ: UTC
     depends_on:
       db:
         condition: service_healthy
+      vault-bootstrap:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     init: true
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    volumes:
+      - vault-app-credentials:/run/secrets/vault:ro
     cap_drop:
       - ALL
     security_opt:
@@ -67,6 +126,10 @@ services:
       - test
 
 volumes:
+  vault-data:
+  vault-bootstrap-state:
+  vault-app-credentials:
+  postgres-credentials:
   postgres-data:
   gradle-project-cache:
   gradle-cache:

@@ -15,6 +15,7 @@ java {
 
 dependencyManagement {
     imports {
+        mavenBom("org.springframework.cloud:spring-cloud-dependencies:2025.1.2")
         mavenBom("org.springframework.modulith:spring-modulith-bom:2.1.0")
     }
 }
@@ -25,6 +26,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.cloud:spring-cloud-starter-vault-config")
     implementation("org.springframework.modulith:spring-modulith-api")
 
     compileOnly("org.projectlombok:lombok")
@@ -38,6 +40,7 @@ dependencies {
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.testcontainers:testcontainers-vault")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
