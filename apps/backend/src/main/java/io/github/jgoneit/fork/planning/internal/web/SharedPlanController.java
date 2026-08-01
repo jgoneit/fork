@@ -101,7 +101,7 @@ public class SharedPlanController {
                                                     type = "string",
                                                     format = "uri",
                                                     example = "https://api.example.invalid/api/v1/plans/"
-                                                            + "33333333-3333-4333-8333-333333333333"
+                                                            + "a7fe0c16-f62a-40a8-82e8-26809172f636"
                                             )
                                     ),
                                     @Header(
@@ -128,7 +128,7 @@ public class SharedPlanController {
                                                     type = "string",
                                                     format = "uri",
                                                     example = "https://api.example.invalid/api/v1/plans/"
-                                                            + "33333333-3333-4333-8333-333333333333"
+                                                            + "a7fe0c16-f62a-40a8-82e8-26809172f636"
                                             )
                                     ),
                                     @Header(
