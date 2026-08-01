@@ -1,0 +1,72 @@
+services:
+  db:
+    image: postgres:18.4-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fork}
+      POSTGRES_USER: ${POSTGRES_USER:-fork}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fork}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    shm_size: 128mb
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  backend:
+    build:
+      context: ./apps/backend
+      target: runtime
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-fork}
+      DATABASE_USERNAME: ${POSTGRES_USER:-fork}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-fork}
+      TZ: UTC
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  backend-test:
+    profiles:
+      - tools
+    image: eclipse-temurin:25.0.3_9-jdk-alpine
+    working_dir: /workspace
+    environment:
+      GRADLE_USER_HOME: /gradle-cache
+      DOCKER_HOST: unix:///var/run/docker.sock
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ./apps/backend:/source:ro
+      - gradle-project-cache:/workspace/.gradle
+      - gradle-cache:/gradle-cache
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    tmpfs:
+      - /workspace:size=1g
+      - /tmp:rw,nosuid,size=256m
+    entrypoint:
+      - /bin/sh
+      - /source/docker/gradle-entrypoint.sh
+    command:
+      - clean
+      - test
+
+volumes:
+  postgres-data:
+  gradle-project-cache:
+  gradle-cache:
