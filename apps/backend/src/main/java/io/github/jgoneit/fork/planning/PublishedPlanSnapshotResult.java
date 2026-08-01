@@ -17,10 +17,11 @@ public record PublishedPlanSnapshotResult(
         @Schema(description = "날짜 계산에 사용한 IANA 시간대 ID입니다.", example = "Asia/Seoul", maxLength = 64)
         String zoneId,
         @Schema(
-                description = "공개된 여행의 첫째 날입니다.",
+                description = "공개된 여행의 ISO-8601 첫째 날입니다. "
+                        + "연도 0001부터 +5874897까지 지원합니다.",
                 type = "string",
-                format = "date",
-                example = "2028-05-01"
+                pattern = "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$",
+                example = "+10000-01-01"
         )
         LocalDate startDate,
         @Schema(description = "공개 시점에 고정된 여행 일차 목록입니다.")

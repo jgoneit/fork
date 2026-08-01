@@ -77,6 +77,22 @@ public class TravelPlanController {
               "sourceAttribution": null
             }
             """;
+    private static final String CHANGED_START_DATE_RESPONSE_EXAMPLE = """
+            {
+              "planId": "a7fe0c16-f62a-40a8-82e8-26809172f636",
+              "title": "서울 주말 여행",
+              "destination": "서울",
+              "zoneId": "Asia/Seoul",
+              "startDate": "2032-01-01",
+              "version": 1,
+              "contentRevision": 2,
+              "days": [
+                {"dayNumber": 1, "date": "2032-01-01", "items": []},
+                {"dayNumber": 2, "date": "2032-01-02", "items": []}
+              ],
+              "sourceAttribution": null
+            }
+            """;
     private static final String ITEM_RESPONSE_EXAMPLE = """
             {
               "itemId": "08c13756-b919-410c-b075-f540bb1b7bc6",
@@ -694,7 +710,7 @@ public class TravelPlanController {
                     description = "여행 시작일 변경 완료",
                     headers = @Header(
                             name = "ETag",
-                            description = "변경된 계획의 새 낙관적 잠금 버전",
+                            description = "응답 시점 여행 계획의 현재 낙관적 잠금 버전",
                             schema = @Schema(type = "string", example = "\"1\"")
                     ),
                     content = @Content(
@@ -702,7 +718,7 @@ public class TravelPlanController {
                             schema = @Schema(implementation = PlanResponse.class),
                             examples = @ExampleObject(
                                     name = "시작일이 변경된 여행 계획",
-                                    value = PLAN_RESPONSE_EXAMPLE
+                                    value = CHANGED_START_DATE_RESPONSE_EXAMPLE
                             )
                     )
             ),
@@ -874,10 +890,11 @@ public class TravelPlanController {
             )
             @NotBlank @Size(max = 64) String zoneId,
             @Schema(
-                    description = "여행 시작일. 저장 가능한 확장 ISO-8601 연도도 지원합니다.",
+                    description = "여행의 ISO-8601 시작일입니다. "
+                            + "연도 0001부터 +5874897까지 지원합니다.",
                     type = "string",
-                    format = "date",
-                    example = "2028-02-28",
+                    pattern = "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$",
+                    example = "+10000-01-01",
                     requiredMode = Schema.RequiredMode.REQUIRED
             )
             @NotNull LocalDate startDate,
@@ -936,10 +953,11 @@ public class TravelPlanController {
     @Schema(name = "ChangeStartDateRequest", description = "여행 계획의 새 시작일")
     public record ChangeStartDateRequest(
             @Schema(
-                    description = "변경할 여행 시작일. 일차와 항목은 유지되고 날짜만 다시 계산됩니다.",
+                    description = "변경할 ISO-8601 여행 시작일입니다. 연도 0001부터 +5874897까지 지원하며, "
+                            + "일차와 항목은 유지되고 날짜만 다시 계산됩니다.",
                     type = "string",
-                    format = "date",
-                    example = "2032-01-01",
+                    pattern = "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$",
+                    example = "+10001-12-31",
                     requiredMode = Schema.RequiredMode.REQUIRED
             )
             @NotNull LocalDate startDate
@@ -974,10 +992,10 @@ public class TravelPlanController {
             )
             String zoneId,
             @Schema(
-                    description = "여행 시작일",
+                    description = "ISO-8601 여행 시작일. 연도 0001부터 +5874897까지 지원합니다.",
                     type = "string",
-                    format = "date",
-                    example = "2028-02-28",
+                    pattern = "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$",
+                    example = "+10000-01-01",
                     requiredMode = Schema.RequiredMode.REQUIRED
             )
             LocalDate startDate,
@@ -1033,10 +1051,10 @@ public class TravelPlanController {
             )
             int dayNumber,
             @Schema(
-                    description = "startDate와 dayNumber로 계산된 날짜",
+                    description = "startDate와 dayNumber로 계산된 확장 ISO-8601 날짜",
                     type = "string",
-                    format = "date",
-                    example = "2028-02-28",
+                    pattern = "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$",
+                    example = "+10000-01-02",
                     requiredMode = Schema.RequiredMode.REQUIRED
             )
             LocalDate date,

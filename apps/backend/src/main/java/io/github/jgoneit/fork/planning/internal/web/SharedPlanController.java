@@ -246,10 +246,11 @@ public class SharedPlanController {
     )
     public record ForkRequest(
             @Schema(
-                    description = "복제한 계획의 첫째 날입니다.",
+                    description = "복제한 계획의 ISO-8601 첫째 날입니다. "
+                            + "연도 0001부터 +5874897까지 지원합니다.",
                     type = "string",
-                    format = "date",
-                    example = "2028-05-01"
+                    pattern = "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$",
+                    example = "+10000-01-01"
             )
             @NotNull LocalDate startDate
     ) {
