@@ -1,11 +1,19 @@
 package io.github.jgoneit.fork.planning.internal.web;
 
+import io.github.jgoneit.fork.ApiProblemResponse;
 import io.github.jgoneit.fork.planning.ForkTravelPlanCommand;
 import io.github.jgoneit.fork.planning.ForkedTravelPlanResult;
 import io.github.jgoneit.fork.planning.OwnerId;
 import io.github.jgoneit.fork.planning.PublishedPlanResult;
 import io.github.jgoneit.fork.planning.SharedPlanFacade;
 import io.github.jgoneit.fork.planning.internal.PlanningException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpHeaders;
@@ -25,6 +33,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/shared-plans")
+@Tag(name = "공유 계획")
 public class SharedPlanController {
 
     private static final String OWNER_HEADER = "X-Demo-Owner-Id";
@@ -36,15 +45,164 @@ public class SharedPlanController {
         this.facade = facade;
     }
 
+    @Operation(
+            operationId = "getSharedTravelPlan",
+            summary = "공유 여행 계획 조회",
+            description = "공유 토큰으로 공개 시점의 변경 불가능한 여행 계획 스냅샷을 조회합니다. "
+                    + "공유 토큰은 해당 스냅샷에 접근할 수 있는 민감한 값으로 취급해야 합니다.",
+            responses = {
+                    @ApiResponse(
+                            responseCode = "200",
+                            description = "공유 여행 계획을 조회했습니다.",
+                            content = @Content(
+                                    mediaType = "application/json",
+                                    schema = @Schema(implementation = PublishedPlanResult.class)
+                            )
+                    ),
+                    @ApiResponse(
+                            responseCode = "404",
+                            description = "공유 토큰에 해당하는 여행 계획을 찾을 수 없습니다.",
+                            content = @Content(
+                                    mediaType = "application/problem+json",
+                                    schema = @Schema(implementation = ApiProblemResponse.class)
+                            )
+                    )
+            }
+    )
     @GetMapping("/{shareToken}")
-    public PublishedPlanResult getShared(@PathVariable String shareToken) {
+    public PublishedPlanResult getShared(
+            @Parameter(
+                    name = "shareToken",
+                    description = "공유 계획에 접근하는 URL-safe 토큰입니다. 비밀값처럼 취급합니다.",
+                    required = true,
+                    example = "c2FmZS1zeW50aGV0aWMtc2hhcmUtdG9rZW4tMDE",
+                    schema = @Schema(type = "string", maxLength = 64)
+            )
+            @PathVariable String shareToken
+    ) {
         return facade.getShared(shareToken);
     }
 
+    @Operation(
+            operationId = "forkSharedTravelPlan",
+            summary = "공유 계획을 내 계획으로 복제",
+            description = "공유 스냅샷을 데모 소유자의 편집 가능한 새 여행 계획으로 복제합니다. "
+                    + "같은 소유자와 Idempotency-Key로 같은 요청을 반복하면 새 계획을 만들지 않고, "
+                    + "기존에 생성된 여행 계획의 현재 표현을 반환합니다.",
+            responses = {
+                    @ApiResponse(
+                            responseCode = "200",
+                            description = "같은 멱등 요청이 가리키는 기존 여행 계획의 현재 표현을 반환했습니다.",
+                            headers = {
+                                    @Header(
+                                            name = HttpHeaders.LOCATION,
+                                            description = "복제된 여행 계획의 조회 URL입니다.",
+                                            schema = @Schema(
+                                                    type = "string",
+                                                    format = "uri",
+                                                    example = "https://api.example.invalid/api/v1/plans/"
+                                                            + "a7fe0c16-f62a-40a8-82e8-26809172f636"
+                                            )
+                                    ),
+                                    @Header(
+                                            name = HttpHeaders.ETAG,
+                                            description = "복제된 여행 계획의 현재 버전입니다.",
+                                            schema = @Schema(type = "string", example = "\"0\"")
+                                    )
+                            },
+                            content = @Content(
+                                    mediaType = "application/json",
+                                    schema = @Schema(
+                                            implementation = TravelPlanController.PlanResponse.class
+                                    )
+                            )
+                    ),
+                    @ApiResponse(
+                            responseCode = "201",
+                            description = "편집 가능한 새 여행 계획을 생성했습니다.",
+                            headers = {
+                                    @Header(
+                                            name = HttpHeaders.LOCATION,
+                                            description = "생성한 여행 계획의 조회 URL입니다.",
+                                            schema = @Schema(
+                                                    type = "string",
+                                                    format = "uri",
+                                                    example = "https://api.example.invalid/api/v1/plans/"
+                                                            + "a7fe0c16-f62a-40a8-82e8-26809172f636"
+                                            )
+                                    ),
+                                    @Header(
+                                            name = HttpHeaders.ETAG,
+                                            description = "생성한 여행 계획의 현재 버전입니다.",
+                                            schema = @Schema(type = "string", example = "\"0\"")
+                                    )
+                            },
+                            content = @Content(
+                                    mediaType = "application/json",
+                                    schema = @Schema(
+                                            implementation = TravelPlanController.PlanResponse.class
+                                    )
+                            )
+                    ),
+                    @ApiResponse(
+                            responseCode = "400",
+                            description = "소유자 ID, 멱등 키 또는 요청 본문이 올바르지 않습니다.",
+                            content = @Content(
+                                    mediaType = "application/problem+json",
+                                    schema = @Schema(implementation = ApiProblemResponse.class)
+                            )
+                    ),
+                    @ApiResponse(
+                            responseCode = "404",
+                            description = "공유 토큰에 해당하는 여행 계획을 찾을 수 없습니다.",
+                            content = @Content(
+                                    mediaType = "application/problem+json",
+                                    schema = @Schema(implementation = ApiProblemResponse.class)
+                            )
+                    ),
+                    @ApiResponse(
+                            responseCode = "409",
+                            description = "같은 Idempotency-Key가 다른 복제 요청에 이미 사용되었습니다.",
+                            content = @Content(
+                                    mediaType = "application/problem+json",
+                                    schema = @Schema(implementation = ApiProblemResponse.class)
+                            )
+                    ),
+                    @ApiResponse(
+                            responseCode = "422",
+                            description = "시작일로 공유 일정을 구성할 수 없습니다.",
+                            content = @Content(
+                                    mediaType = "application/problem+json",
+                                    schema = @Schema(implementation = ApiProblemResponse.class)
+                            )
+                    )
+            }
+    )
     @PostMapping("/{shareToken}/forks")
     public ResponseEntity<TravelPlanController.PlanResponse> fork(
+            @Parameter(
+                    name = OWNER_HEADER,
+                    description = "데모용 소유자 UUID입니다. 인증 또는 인가 수단이 아닙니다.",
+                    required = true,
+                    example = "22222222-2222-4222-8222-222222222222",
+                    schema = @Schema(type = "string", format = "uuid")
+            )
             @RequestHeader(OWNER_HEADER) String ownerHeader,
+            @Parameter(
+                    name = IDEMPOTENCY_HEADER,
+                    description = "소유자별 복제 요청을 식별하는 필수 멱등 키입니다. 최대 128자입니다.",
+                    required = true,
+                    example = "fork-seoul-2028-001",
+                    schema = @Schema(type = "string", maxLength = 128)
+            )
             @RequestHeader(value = IDEMPOTENCY_HEADER, required = false) String idempotencyKey,
+            @Parameter(
+                    name = "shareToken",
+                    description = "복제할 공유 계획의 URL-safe 토큰입니다. 비밀값처럼 취급합니다.",
+                    required = true,
+                    example = "c2FmZS1zeW50aGV0aWMtc2hhcmUtdG9rZW4tMDE",
+                    schema = @Schema(type = "string", maxLength = 64)
+            )
             @PathVariable String shareToken,
             @Valid @RequestBody ForkRequest request
     ) {
@@ -82,6 +240,19 @@ public class SharedPlanController {
         return '"' + Long.toString(version) + '"';
     }
 
-    public record ForkRequest(@NotNull LocalDate startDate) {
+    @Schema(
+            name = "ForkSharedPlanRequest",
+            description = "공유 계획을 복제해 만들 새 여행 계획의 기준값입니다."
+    )
+    public record ForkRequest(
+            @Schema(
+                    description = "복제한 계획의 ISO-8601 첫째 날입니다. "
+                            + "연도 0001부터 +5874897까지 지원합니다.",
+                    type = "string",
+                    pattern = "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$",
+                    example = "+10000-01-01"
+            )
+            @NotNull LocalDate startDate
+    ) {
     }
 }

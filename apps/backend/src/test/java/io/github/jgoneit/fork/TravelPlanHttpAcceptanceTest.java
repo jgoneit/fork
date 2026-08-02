@@ -15,7 +15,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,6 +30,68 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TravelPlanHttpAcceptanceTest {
 
     private static final String OWNER_HEADER = "X-Demo-Owner-Id";
+    private static final String EXTENDED_DATE_PATTERN =
+            "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$";
+    private static final Set<String> HTTP_METHODS = Set.of(
+            "get", "put", "post", "delete", "options", "head", "patch", "trace"
+    );
+    private static final Map<String, OperationContract> OPEN_API_OPERATIONS = Map.ofEntries(
+            Map.entry("POST /api/v1/places", new OperationContract("registerPlace", "장소 등록")),
+            Map.entry("GET /api/v1/places/{placeId}", new OperationContract("getPlace", "장소 조회")),
+            Map.entry("POST /api/v1/plans", new OperationContract("createTravelPlan", "여행 계획 생성")),
+            Map.entry("GET /api/v1/plans/{planId}", new OperationContract("getTravelPlan", "내 여행 계획 조회")),
+            Map.entry(
+                    "POST /api/v1/plans/{planId}/days/{dayNumber}/items",
+                    new OperationContract("addPlanItem", "일정 항목 추가")
+            ),
+            Map.entry(
+                    "PUT /api/v1/plans/{planId}/days/{dayNumber}/items/order",
+                    new OperationContract("reorderPlanItems", "일정 항목 순서 변경")
+            ),
+            Map.entry(
+                    "PUT /api/v1/plans/{planId}/start-date",
+                    new OperationContract("changeTravelPlanStartDate", "여행 시작일 변경")
+            ),
+            Map.entry(
+                    "POST /api/v1/plans/{planId}/publications",
+                    new OperationContract("publishTravelPlan", "여행 계획 공개 스냅샷 발행")
+            ),
+            Map.entry(
+                    "GET /api/v1/shared-plans/{shareToken}",
+                    new OperationContract("getSharedTravelPlan", "공유 여행 계획 조회")
+            ),
+            Map.entry(
+                    "POST /api/v1/shared-plans/{shareToken}/forks",
+                    new OperationContract("forkSharedTravelPlan", "공유 계획을 내 계획으로 복제")
+            )
+    );
+    private static final Map<String, Set<String>> REQUIRED_HEADERS = Map.ofEntries(
+            Map.entry("POST /api/v1/places", Set.of()),
+            Map.entry("GET /api/v1/places/{placeId}", Set.of()),
+            Map.entry("POST /api/v1/plans", Set.of(OWNER_HEADER)),
+            Map.entry("GET /api/v1/plans/{planId}", Set.of(OWNER_HEADER)),
+            Map.entry(
+                    "POST /api/v1/plans/{planId}/days/{dayNumber}/items",
+                    Set.of(OWNER_HEADER, "If-Match")
+            ),
+            Map.entry(
+                    "PUT /api/v1/plans/{planId}/days/{dayNumber}/items/order",
+                    Set.of(OWNER_HEADER, "If-Match")
+            ),
+            Map.entry(
+                    "PUT /api/v1/plans/{planId}/start-date",
+                    Set.of(OWNER_HEADER, "If-Match")
+            ),
+            Map.entry(
+                    "POST /api/v1/plans/{planId}/publications",
+                    Set.of(OWNER_HEADER, "If-Match")
+            ),
+            Map.entry("GET /api/v1/shared-plans/{shareToken}", Set.of()),
+            Map.entry(
+                    "POST /api/v1/shared-plans/{shareToken}/forks",
+                    Set.of(OWNER_HEADER, "Idempotency-Key")
+            )
+    );
 
     @Container
     @ServiceConnection
@@ -36,6 +103,107 @@ class TravelPlanHttpAcceptanceTest {
     private int port;
 
     private final HttpClient client = HttpClient.newHttpClient();
+
+    @Test
+    void publishesTheExactOpenApiContractWithoutInfrastructureSecrets() throws Exception {
+        HttpResponse<String> response = request("GET", "/v3/api-docs", null, Map.of());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Content-Type").orElse(""))
+                .startsWith("application/json");
+        assertThat(jsonString(response, "$.openapi")).startsWith("3.");
+        assertThat(jsonString(response, "$.info.title")).isEqualTo("Fork 여행 계획 API");
+        assertThat(jsonString(response, "$.info.version")).isEqualTo("v1");
+        assertThat(jsonString(response, "$.info.description"))
+                .contains("여행 계획", "인증 수단이 아닙니다");
+
+        Map<String, Object> paths = objectMap(JsonPath.read(response.body(), "$.paths"));
+        assertThat(paths.keySet())
+                .isNotEmpty()
+                .allMatch(path -> path.startsWith("/api/v1/"));
+
+        Map<String, Map<String, Object>> operations = operationsByRoute(paths);
+        assertThat(operations.keySet())
+                .containsExactlyInAnyOrderElementsOf(OPEN_API_OPERATIONS.keySet());
+        assertThat(operations).hasSize(10);
+
+        OPEN_API_OPERATIONS.forEach((route, expected) -> {
+            Map<String, Object> operation = operations.get(route);
+            assertThat(operation)
+                    .as("documented operation for %s", route)
+                    .isNotNull();
+            assertThat(operation.get("operationId"))
+                    .as("operationId for %s", route)
+                    .isEqualTo(expected.operationId());
+            assertThat(operation.get("summary"))
+                    .as("summary for %s", route)
+                    .isEqualTo(expected.summary());
+        });
+
+        REQUIRED_HEADERS.forEach((route, expectedHeaders) -> assertThat(
+                requiredHeaderNames(operations.get(route))
+        ).as("required request headers for %s", route)
+                .containsExactlyInAnyOrderElementsOf(expectedHeaders));
+
+        assertResponseCodes(
+                operations.get("POST /api/v1/plans/{planId}/publications"),
+                "200", "201"
+        );
+        assertResponseCodes(
+                operations.get("POST /api/v1/shared-plans/{shareToken}/forks"),
+                "200", "201"
+        );
+        assertProblemResponsesUseProblemJson(operations);
+        assertDocumentedErrorCodes(operations, "400", "404", "409", "412", "422", "428");
+        assertUuidParametersAreStrings(operations);
+        Map<String, Object> schemas = objectMap(
+                JsonPath.read(response.body(), "$.components.schemas")
+        );
+        assertUuidSchemaPropertiesAreStrings(schemas);
+        assertExtendedDateSchemasAreStrings(schemas);
+
+        assertThat(response.body().toLowerCase(Locale.ROOT))
+                .doesNotContain(
+                        "vault",
+                        "spring.datasource",
+                        "datasource.password",
+                        "database_password",
+                        "postgres_password",
+                        "vault_token",
+                        "role-id",
+                        "secret-id"
+                );
+    }
+
+    @Test
+    void servesSwaggerUiAsAReadOnlyApiExplorer() throws Exception {
+        HttpResponse<String> redirect = request("GET", "/swagger-ui.html", null, Map.of());
+
+        assertThat(redirect.statusCode()).isBetween(300, 399);
+        assertThat(redirect.headers().firstValue("Location").orElse(""))
+                .endsWith("/swagger-ui/index.html");
+
+        HttpResponse<String> index = request(
+                "GET", "/swagger-ui/index.html", null, Map.of(), "text/html"
+        );
+        assertThat(index.statusCode()).isEqualTo(200);
+        assertThat(index.headers().firstValue("Content-Type").orElse(""))
+                .startsWith("text/html");
+        assertThat(index.body()).contains("swagger-ui");
+
+        HttpResponse<String> swaggerConfig = request(
+                "GET", "/v3/api-docs/swagger-config", null, Map.of()
+        );
+        assertThat(swaggerConfig.statusCode()).isEqualTo(200);
+        assertThat(swaggerConfig.headers().firstValue("Content-Type").orElse(""))
+                .startsWith("application/json");
+        assertThat(jsonString(swaggerConfig, "$.url")).isEqualTo("/v3/api-docs");
+        Object supportedSubmitMethods = JsonPath.read(
+                swaggerConfig.body(), "$.supportedSubmitMethods"
+        );
+        assertThat(supportedSubmitMethods).isInstanceOf(List.class);
+        assertThat((List<?>) supportedSubmitMethods).isEmpty();
+    }
 
     @Test
     void importsPublishesForksEditsAndResharesWithoutChangingPriorLinks() throws Exception {
@@ -242,6 +410,12 @@ class TravelPlanHttpAcceptanceTest {
         String firstPublicationId = jsonString(published, "$.publicationId");
         String firstShareToken = jsonString(published, "$.shareToken");
         assertThat((Object) JsonPath.read(published.body(), "$.sourceAttribution")).isNull();
+
+        HttpResponse<String> apiDocsAfterPublication = request(
+                "GET", "/v3/api-docs", null, Map.of()
+        );
+        assertThat(apiDocsAfterPublication.statusCode()).isEqualTo(200);
+        assertThat(apiDocsAfterPublication.body()).doesNotContain(firstShareToken);
 
         HttpResponse<String> publishReplay = request(
                 "POST",
@@ -588,9 +762,19 @@ class TravelPlanHttpAcceptanceTest {
             String body,
             Map<String, String> headers
     ) throws Exception {
+        return request(method, path, body, headers, "application/json");
+    }
+
+    private HttpResponse<String> request(
+            String method,
+            String path,
+            String body,
+            Map<String, String> headers,
+            String accept
+    ) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + path))
-                .header("Accept", "application/json");
+                .header("Accept", accept);
         headers.forEach(request::header);
         HttpRequest.BodyPublisher publisher = body == null
                 ? HttpRequest.BodyPublishers.noBody()
@@ -602,6 +786,192 @@ class TravelPlanHttpAcceptanceTest {
                 request.method(method, publisher).build(),
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
         );
+    }
+
+    private static Map<String, Map<String, Object>> operationsByRoute(Map<String, Object> paths) {
+        Map<String, Map<String, Object>> operations = new LinkedHashMap<>();
+        paths.forEach((path, pathValue) -> objectMap(pathValue).forEach((method, operation) -> {
+            if (HTTP_METHODS.contains(method)) {
+                operations.put(method.toUpperCase(Locale.ROOT) + " " + path, objectMap(operation));
+            }
+        }));
+        return operations;
+    }
+
+    private static Set<String> requiredHeaderNames(Map<String, Object> operation) {
+        Set<String> requiredHeaders = new HashSet<>();
+        for (Map<String, Object> parameter : objectMapList(operation.get("parameters"))) {
+            if ("header".equals(parameter.get("in")) && Boolean.TRUE.equals(parameter.get("required"))) {
+                requiredHeaders.add((String) parameter.get("name"));
+            }
+        }
+        return requiredHeaders;
+    }
+
+    private static void assertResponseCodes(Map<String, Object> operation, String... expectedCodes) {
+        assertThat(objectMap(operation.get("responses")).keySet())
+                .contains(expectedCodes);
+    }
+
+    private static void assertProblemResponsesUseProblemJson(
+            Map<String, Map<String, Object>> operations
+    ) {
+        int documentedErrorCount = 0;
+        for (Map.Entry<String, Map<String, Object>> operationEntry : operations.entrySet()) {
+            Map<String, Object> responses = objectMap(operationEntry.getValue().get("responses"));
+            for (Map.Entry<String, Object> responseEntry : responses.entrySet()) {
+                if (responseEntry.getKey().matches("[45][0-9]{2}")) {
+                    documentedErrorCount++;
+                    Map<String, Object> response = objectMap(responseEntry.getValue());
+                    assertThat(objectMap(response.get("content")))
+                            .as("content for %s response %s", operationEntry.getKey(), responseEntry.getKey())
+                            .containsKey("application/problem+json");
+                }
+            }
+        }
+        assertThat(documentedErrorCount).isPositive();
+    }
+
+    private static void assertDocumentedErrorCodes(
+            Map<String, Map<String, Object>> operations,
+            String... expectedCodes
+    ) {
+        Set<String> documentedErrorCodes = new HashSet<>();
+        operations.values().forEach(operation -> objectMap(operation.get("responses"))
+                .keySet()
+                .stream()
+                .filter(code -> code.matches("[45][0-9]{2}"))
+                .forEach(documentedErrorCodes::add));
+        assertThat(documentedErrorCodes).contains(expectedCodes);
+    }
+
+    private static void assertUuidParametersAreStrings(
+            Map<String, Map<String, Object>> operations
+    ) {
+        Set<String> expectedUuidParameterNames = Set.of("placeId", "planId", OWNER_HEADER);
+        Set<String> documentedUuidParameterNames = new HashSet<>();
+        operations.forEach((route, operation) -> {
+            for (Map<String, Object> parameter : objectMapList(operation.get("parameters"))) {
+                String name = (String) parameter.get("name");
+                if (expectedUuidParameterNames.contains(name)) {
+                    Map<String, Object> schema = objectMap(parameter.get("schema"));
+                    assertThat(schema.get("type"))
+                            .as("OpenAPI type for %s parameter on %s", name, route)
+                            .isEqualTo("string");
+                    assertThat(schema.get("format"))
+                            .as("OpenAPI format for %s parameter on %s", name, route)
+                            .isEqualTo("uuid");
+                    documentedUuidParameterNames.add(name);
+                }
+            }
+        });
+        assertThat(documentedUuidParameterNames)
+                .containsExactlyInAnyOrderElementsOf(expectedUuidParameterNames);
+    }
+
+    private static void assertUuidSchemaPropertiesAreStrings(Map<String, Object> schemas) {
+        Set<String> expectedUuidProperties = Set.of(
+                "AddItemRequest.placeId",
+                "ItemResponse.itemId",
+                "ItemResponse.placeId",
+                "PlaceResponse.placeId",
+                "PlanItem.itemId",
+                "PlanItem.placeId",
+                "PlanResponse.planId",
+                "PublicationSource.ownerId",
+                "PublicationSource.planId",
+                "PublicationSource.publicationId",
+                "PublishedPlan.publicationId",
+                "PublishedPlan.publisherOwnerId",
+                "PublishedPlan.sourcePlanId",
+                "ReorderItemsRequest.itemIds"
+        );
+        Set<String> documentedUuidProperties = new HashSet<>();
+
+        schemas.forEach((schemaName, schemaValue) -> {
+            Map<String, Object> properties = objectMap(
+                    objectMap(schemaValue).getOrDefault("properties", Map.of())
+            );
+            properties.forEach((propertyName, propertyValue) -> {
+                String qualifiedName = schemaName + "." + propertyName;
+                if (!expectedUuidProperties.contains(qualifiedName)) {
+                    return;
+                }
+
+                Map<String, Object> propertySchema = objectMap(propertyValue);
+                if ("itemIds".equals(propertyName)) {
+                    assertThat(propertySchema.get("type"))
+                            .as("OpenAPI type for %s", qualifiedName)
+                            .isEqualTo("array");
+                    propertySchema = objectMap(propertySchema.get("items"));
+                }
+                assertThat(propertySchema.get("type"))
+                        .as("OpenAPI type for %s", qualifiedName)
+                        .isEqualTo("string");
+                assertThat(propertySchema.get("format"))
+                        .as("OpenAPI format for %s", qualifiedName)
+                        .isEqualTo("uuid");
+                documentedUuidProperties.add(qualifiedName);
+            });
+        });
+
+        assertThat(documentedUuidProperties)
+                .containsExactlyInAnyOrderElementsOf(expectedUuidProperties);
+    }
+
+    private static void assertExtendedDateSchemasAreStrings(Map<String, Object> schemas) {
+        Set<String> expectedDateProperties = Set.of(
+                "ChangeStartDateRequest.startDate",
+                "CreatePlanRequest.startDate",
+                "DayResponse.date",
+                "ForkSharedPlanRequest.startDate",
+                "PlanResponse.startDate",
+                "PublishedPlanSnapshot.startDate",
+                "TravelDay.date"
+        );
+        Set<String> documentedDateProperties = new HashSet<>();
+
+        schemas.forEach((schemaName, schemaValue) -> {
+            Map<String, Object> properties = objectMap(
+                    objectMap(schemaValue).getOrDefault("properties", Map.of())
+            );
+            properties.forEach((propertyName, propertyValue) -> {
+                String qualifiedName = schemaName + "." + propertyName;
+                if (!expectedDateProperties.contains(qualifiedName)) {
+                    return;
+                }
+
+                Map<String, Object> propertySchema = objectMap(propertyValue);
+                assertThat(propertySchema.get("type"))
+                        .as("OpenAPI type for %s", qualifiedName)
+                        .isEqualTo("string");
+                assertThat(propertySchema)
+                        .as("OpenAPI format for extended date %s", qualifiedName)
+                        .doesNotContainKey("format");
+                assertThat(propertySchema.get("pattern"))
+                        .as("OpenAPI pattern for %s", qualifiedName)
+                        .isEqualTo(EXTENDED_DATE_PATTERN);
+                documentedDateProperties.add(qualifiedName);
+            });
+        });
+
+        assertThat(documentedDateProperties)
+                .containsExactlyInAnyOrderElementsOf(expectedDateProperties);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> objectMap(Object value) {
+        assertThat(value).isInstanceOf(Map.class);
+        return (Map<String, Object>) value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> objectMapList(Object value) {
+        if (value == null) {
+            return List.of();
+        }
+        assertThat(value).isInstanceOf(List.class);
+        return (List<Map<String, Object>>) value;
     }
 
     private static String jsonString(HttpResponse<String> response, String path) {
@@ -621,5 +991,8 @@ class TravelPlanHttpAcceptanceTest {
         assertThat(response.headers().firstValue("Content-Type").orElse(""))
                 .startsWith("application/problem+json");
         assertThat(jsonString(response, "$.code")).isEqualTo(expectedCode);
+    }
+
+    private record OperationContract(String operationId, String summary) {
     }
 }
