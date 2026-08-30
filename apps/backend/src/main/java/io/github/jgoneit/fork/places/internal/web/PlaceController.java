@@ -5,9 +5,11 @@ import io.github.jgoneit.fork.places.PlaceCatalog;
 import io.github.jgoneit.fork.places.PlaceDetails;
 import io.github.jgoneit.fork.places.PlaceId;
 import io.github.jgoneit.fork.places.RegisterPlaceCommand;
+import io.github.jgoneit.fork.places.RegisterPlaceResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -18,6 +20,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.ResponseEntity;
@@ -25,13 +29,16 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -39,6 +46,9 @@ import java.util.UUID;
 @Tag(name = "장소", description = "여행 일정에서 참조할 장소를 등록하고 조회합니다.")
 public class PlaceController {
 
+    private static final String DEFAULT_LIST_LIMIT = "50";
+    private static final int MAX_LIST_LIMIT = 100;
+    static final String IDEMPOTENCY_HEADER = "Idempotency-Key";
     private static final String PLACE_ID_EXAMPLE = "8b88aefa-7597-4fe1-ae19-e689826f4b9e";
     private static final String PLACE_RESPONSE_EXAMPLE = """
             {
@@ -70,6 +80,15 @@ public class PlaceController {
               "code": "invalid_place"
             }
             """;
+    private static final String IDEMPOTENCY_CONFLICT_EXAMPLE = """
+            {
+              "type": "urn:fork:problem:idempotency_key_conflict",
+              "title": "Conflict",
+              "status": 409,
+              "detail": "Idempotency-Key was already used with a different request",
+              "code": "idempotency_key_conflict"
+            }
+            """;
     private static final String PLACE_NOT_FOUND_EXAMPLE = """
             {
               "type": "urn:fork:problem:place_not_found",
@@ -86,6 +105,50 @@ public class PlaceController {
         this.places = places;
     }
 
+    @GetMapping
+    @Operation(
+            operationId = "listPlaces",
+            summary = "장소 목록 조회",
+            description = "최근 변경된 장소부터 UUID 오름차순으로 순서를 고정해 제한된 개수만 조회합니다."
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "장소 목록 조회 완료",
+                    content = @Content(
+                            mediaType = "application/json",
+                            array = @ArraySchema(schema = @Schema(implementation = PlaceResponse.class))
+                    )
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "limit가 허용 범위를 벗어나거나 정수가 아님",
+                    content = @Content(
+                            mediaType = "application/problem+json",
+                            schema = @Schema(implementation = ApiProblemResponse.class),
+                            examples = @ExampleObject(
+                                    name = "잘못된 조회 제한",
+                                    value = INVALID_REQUEST_EXAMPLE
+                            )
+                    )
+            )
+    })
+    public List<PlaceResponse> list(
+            @Parameter(
+                    description = "반환할 최대 장소 수. 1부터 100까지 허용합니다.",
+                    schema = @Schema(
+                            type = "integer",
+                            minimum = "1",
+                            maximum = "100",
+                            defaultValue = DEFAULT_LIST_LIMIT
+                    )
+            )
+            @RequestParam(defaultValue = DEFAULT_LIST_LIMIT)
+            @Min(1) @Max(MAX_LIST_LIMIT) int limit
+    ) {
+        return places.list(limit).stream().map(PlaceResponse::from).toList();
+    }
+
     @PostMapping
     @Operation(
             operationId = "registerPlace",
@@ -96,6 +159,23 @@ public class PlaceController {
                     """
     )
     @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "동일한 멱등 요청을 재생해 기존 장소를 반환함",
+                    headers = @Header(
+                            name = "Location",
+                            description = "기존 장소의 조회 URI",
+                            schema = @Schema(type = "string", format = "uri")
+                    ),
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = PlaceResponse.class),
+                            examples = @ExampleObject(
+                                    name = "기존 장소",
+                                    value = PLACE_RESPONSE_EXAMPLE
+                            )
+                    )
+            ),
             @ApiResponse(
                     responseCode = "201",
                     description = "장소 등록 완료",
@@ -115,13 +195,25 @@ public class PlaceController {
             ),
             @ApiResponse(
                     responseCode = "400",
-                    description = "요청 본문을 파싱할 수 없거나 필드 검증에 실패함",
+                    description = "멱등 키가 누락되거나 요청 본문 파싱 또는 필드 검증에 실패함",
                     content = @Content(
                             mediaType = "application/problem+json",
                             schema = @Schema(implementation = ApiProblemResponse.class),
                             examples = @ExampleObject(
                                     name = "잘못된 요청",
                                     value = INVALID_REQUEST_EXAMPLE
+                            )
+                    )
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "같은 멱등 키가 다른 장소 등록 요청에 이미 사용됨",
+                    content = @Content(
+                            mediaType = "application/problem+json",
+                            schema = @Schema(implementation = ApiProblemResponse.class),
+                            examples = @ExampleObject(
+                                    name = "멱등 키 충돌",
+                                    value = IDEMPOTENCY_CONFLICT_EXAMPLE
                             )
                     )
             ),
@@ -138,13 +230,27 @@ public class PlaceController {
                     )
             )
     })
-    public ResponseEntity<PlaceResponse> register(@Valid @RequestBody RegisterPlaceRequest request) {
-        PlaceDetails registered = places.register(request.toCommand());
+    public ResponseEntity<PlaceResponse> register(
+            @Parameter(
+                    name = IDEMPOTENCY_HEADER,
+                    description = "장소 등록 요청을 식별하는 필수 멱등 키입니다. 최대 128자입니다.",
+                    required = true,
+                    example = "register-palace-001",
+                    schema = @Schema(type = "string", maxLength = 128)
+            )
+            @RequestHeader(value = IDEMPOTENCY_HEADER, required = false) String idempotencyKey,
+            @Valid @RequestBody RegisterPlaceRequest request
+    ) {
+        RegisterPlaceResult operation = places.register(request.toCommand(), idempotencyKey);
+        PlaceDetails registered = operation.place();
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{placeId}")
                 .buildAndExpand(registered.id().value())
                 .toUri();
-        return ResponseEntity.created(location).body(PlaceResponse.from(registered));
+        ResponseEntity.BodyBuilder response = operation.created()
+                ? ResponseEntity.created(location)
+                : ResponseEntity.ok().location(location);
+        return response.body(PlaceResponse.from(registered));
     }
 
     @GetMapping("/{placeId}")

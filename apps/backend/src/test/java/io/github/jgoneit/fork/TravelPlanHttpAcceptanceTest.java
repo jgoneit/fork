@@ -30,14 +30,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TravelPlanHttpAcceptanceTest {
 
     private static final String OWNER_HEADER = "X-Demo-Owner-Id";
+    private static final String IDEMPOTENCY_HEADER = "Idempotency-Key";
     private static final String EXTENDED_DATE_PATTERN =
             "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$";
     private static final Set<String> HTTP_METHODS = Set.of(
             "get", "put", "post", "delete", "options", "head", "patch", "trace"
     );
     private static final Map<String, OperationContract> OPEN_API_OPERATIONS = Map.ofEntries(
+            Map.entry("GET /api/v1/places", new OperationContract("listPlaces", "장소 목록 조회")),
             Map.entry("POST /api/v1/places", new OperationContract("registerPlace", "장소 등록")),
             Map.entry("GET /api/v1/places/{placeId}", new OperationContract("getPlace", "장소 조회")),
+            Map.entry("GET /api/v1/plans", new OperationContract("listTravelPlans", "내 여행 계획 목록 조회")),
             Map.entry("POST /api/v1/plans", new OperationContract("createTravelPlan", "여행 계획 생성")),
             Map.entry("GET /api/v1/plans/{planId}", new OperationContract("getTravelPlan", "내 여행 계획 조회")),
             Map.entry(
@@ -66,9 +69,11 @@ class TravelPlanHttpAcceptanceTest {
             )
     );
     private static final Map<String, Set<String>> REQUIRED_HEADERS = Map.ofEntries(
-            Map.entry("POST /api/v1/places", Set.of()),
+            Map.entry("GET /api/v1/places", Set.of()),
+            Map.entry("POST /api/v1/places", Set.of(IDEMPOTENCY_HEADER)),
             Map.entry("GET /api/v1/places/{placeId}", Set.of()),
-            Map.entry("POST /api/v1/plans", Set.of(OWNER_HEADER)),
+            Map.entry("GET /api/v1/plans", Set.of(OWNER_HEADER)),
+            Map.entry("POST /api/v1/plans", Set.of(OWNER_HEADER, IDEMPOTENCY_HEADER)),
             Map.entry("GET /api/v1/plans/{planId}", Set.of(OWNER_HEADER)),
             Map.entry(
                     "POST /api/v1/plans/{planId}/days/{dayNumber}/items",
@@ -125,7 +130,7 @@ class TravelPlanHttpAcceptanceTest {
         Map<String, Map<String, Object>> operations = operationsByRoute(paths);
         assertThat(operations.keySet())
                 .containsExactlyInAnyOrderElementsOf(OPEN_API_OPERATIONS.keySet());
-        assertThat(operations).hasSize(10);
+        assertThat(operations).hasSize(12);
 
         OPEN_API_OPERATIONS.forEach((route, expected) -> {
             Map<String, Object> operation = operations.get(route);
@@ -149,6 +154,18 @@ class TravelPlanHttpAcceptanceTest {
                 operations.get("POST /api/v1/plans/{planId}/publications"),
                 "200", "201"
         );
+        assertResponseCodes(operations.get("POST /api/v1/places"), "200", "201", "409");
+        assertResponseCodes(operations.get("POST /api/v1/plans"), "200", "201", "409");
+        assertResponseSchema(
+                operations.get("POST /api/v1/plans/{planId}/publications"),
+                "200",
+                "SharedPlanResponse"
+        );
+        assertResponseSchema(
+                operations.get("POST /api/v1/plans/{planId}/publications"),
+                "201",
+                "SharedPlanResponse"
+        );
         assertResponseCodes(
                 operations.get("POST /api/v1/shared-plans/{shareToken}/forks"),
                 "200", "201"
@@ -158,6 +175,27 @@ class TravelPlanHttpAcceptanceTest {
         assertUuidParametersAreStrings(operations);
         Map<String, Object> schemas = objectMap(
                 JsonPath.read(response.body(), "$.components.schemas")
+        );
+        assertThat(objectMap(schemas.get("SharedPlanResponse")).get("properties"))
+                .satisfies(properties -> assertThat(objectMap(properties).keySet())
+                        .containsExactlyInAnyOrder("shareToken", "publishedAt", "plan"));
+        assertThat(objectMap(schemas.get("PlanResponse")).get("properties"))
+                .satisfies(properties -> assertThat(objectMap(properties).keySet())
+                        .containsExactlyInAnyOrder(
+                                "planId",
+                                "title",
+                                "destination",
+                                "zoneId",
+                                "startDate",
+                                "version",
+                                "contentRevision",
+                                "days",
+                                "forked"
+                        ));
+        assertThat(schemas).doesNotContainKeys(
+                "PublishedPlan",
+                "PublicationSource",
+                "SourceAttribution"
         );
         assertUuidSchemaPropertiesAreStrings(schemas);
         assertExtendedDateSchemasAreStrings(schemas);
@@ -210,6 +248,18 @@ class TravelPlanHttpAcceptanceTest {
         String author = UUID.randomUUID().toString();
         String remixer = UUID.randomUUID().toString();
         String secondRemixer = UUID.randomUUID().toString();
+        String placeKey = "place-" + UUID.randomUUID();
+        String planKey = "plan-" + UUID.randomUUID();
+
+        HttpResponse<String> missingPlaceKey = request(
+                "POST",
+                "/api/v1/places",
+                """
+                {"name": "Missing key"}
+                """,
+                Map.of()
+        );
+        assertProblem(missingPlaceKey, 400, "idempotency_key_required");
 
         HttpResponse<String> placeResponse = request(
                 "POST",
@@ -222,10 +272,57 @@ class TravelPlanHttpAcceptanceTest {
                   "longitude": 126.977041
                 }
                 """,
-                Map.of()
+                Map.of(IDEMPOTENCY_HEADER, placeKey)
         );
         assertThat(placeResponse.statusCode()).isEqualTo(201);
         String placeId = jsonString(placeResponse, "$.placeId");
+
+        HttpResponse<String> placeReplay = request(
+                "POST",
+                "/api/v1/places",
+                """
+                {
+                  "name": " Gyeongbokgung Palace ",
+                  "address": "161 Sajik-ro",
+                  "latitude": 37.579617,
+                  "longitude": 126.977041
+                }
+                """,
+                Map.of(IDEMPOTENCY_HEADER, placeKey)
+        );
+        assertThat(placeReplay.statusCode()).isEqualTo(200);
+        assertThat(placeReplay.body()).isEqualTo(placeResponse.body());
+        assertThat(placeReplay.headers().firstValue("Location"))
+                .isEqualTo(placeResponse.headers().firstValue("Location"));
+
+        HttpResponse<String> placeConflict = request(
+                "POST",
+                "/api/v1/places",
+                """
+                {"name": "A different place"}
+                """,
+                Map.of(IDEMPOTENCY_HEADER, placeKey)
+        );
+        assertProblem(placeConflict, 409, "idempotency_key_conflict");
+
+        HttpResponse<String> places = request(
+                "GET",
+                "/api/v1/places?limit=1",
+                null,
+                Map.of()
+        );
+        assertThat(places.statusCode()).isEqualTo(200);
+        assertThat((List<?>) JsonPath.read(places.body(), "$"))
+                .hasSize(1);
+        assertThat(jsonString(places, "$[0].placeId")).isEqualTo(placeId);
+
+        HttpResponse<String> invalidPlaceLimit = request(
+                "GET",
+                "/api/v1/places?limit=101",
+                null,
+                Map.of()
+        );
+        assertProblem(invalidPlaceLimit, 400, "invalid_request");
 
         HttpResponse<String> invalidCoordinates = request(
                 "POST",
@@ -236,7 +333,7 @@ class TravelPlanHttpAcceptanceTest {
                   "latitude": 37.5
                 }
                 """,
-                Map.of()
+                Map.of(IDEMPOTENCY_HEADER, "invalid-place-" + UUID.randomUUID())
         );
         assertProblem(invalidCoordinates, 422, "invalid_place");
 
@@ -252,7 +349,10 @@ class TravelPlanHttpAcceptanceTest {
                   "dayCount": 2
                 }
                 """,
-                Map.of(OWNER_HEADER, "not-a-uuid")
+                Map.of(
+                        OWNER_HEADER, "not-a-uuid",
+                        IDEMPOTENCY_HEADER, "invalid-owner-" + UUID.randomUUID()
+                )
         );
         assertProblem(invalidOwner, 400, "invalid_owner_id");
 
@@ -268,7 +368,10 @@ class TravelPlanHttpAcceptanceTest {
                   "dayCount": 2
                 }
                 """,
-                Map.of(OWNER_HEADER, author)
+                Map.of(
+                        OWNER_HEADER, author,
+                        IDEMPOTENCY_HEADER, "invalid-zone-" + UUID.randomUUID()
+                )
         );
         assertProblem(invalidZone, 400, "invalid_zone_id");
 
@@ -284,7 +387,10 @@ class TravelPlanHttpAcceptanceTest {
                   "dayCount": 366
                 }
                 """,
-                Map.of(OWNER_HEADER, author)
+                Map.of(
+                        OWNER_HEADER, author,
+                        IDEMPOTENCY_HEADER, "invalid-days-" + UUID.randomUUID()
+                )
         );
         assertProblem(excessiveDayCount, 400, "invalid_request");
 
@@ -300,9 +406,28 @@ class TravelPlanHttpAcceptanceTest {
                   "dayCount": 1
                 }
                 """,
-                Map.of(OWNER_HEADER, author)
+                Map.of(
+                        OWNER_HEADER, author,
+                        IDEMPOTENCY_HEADER, "invalid-date-" + UUID.randomUUID()
+                )
         );
         assertProblem(unsupportedCreateDate, 422, "invalid_start_date");
+
+        HttpResponse<String> missingPlanKey = request(
+                "POST",
+                "/api/v1/plans",
+                """
+                {
+                  "title": "Missing key",
+                  "destination": "Seoul",
+                  "zoneId": "Asia/Seoul",
+                  "startDate": "2028-02-28",
+                  "dayCount": 1
+                }
+                """,
+                Map.of(OWNER_HEADER, author)
+        );
+        assertProblem(missingPlanKey, 400, "idempotency_key_required");
 
         HttpResponse<String> createResponse = request(
                 "POST",
@@ -316,12 +441,49 @@ class TravelPlanHttpAcceptanceTest {
                   "dayCount": 2
                 }
                 """,
-                Map.of(OWNER_HEADER, author)
+                Map.of(OWNER_HEADER, author, IDEMPOTENCY_HEADER, planKey)
         );
         assertThat(createResponse.statusCode()).isEqualTo(201);
+        assertSafePlanResponse(createResponse, false);
         String sourcePlanId = jsonString(createResponse, "$.planId");
         assertThat(jsonString(createResponse, "$.days[1].date")).isEqualTo("2028-02-29");
         String sourceEtag = etag(createResponse);
+
+        HttpResponse<String> createReplay = request(
+                "POST",
+                "/api/v1/plans",
+                """
+                {
+                  "title": " Seoul weekend ",
+                  "destination": "Seoul",
+                  "zoneId": "Asia/Seoul",
+                  "startDate": "2028-02-28",
+                  "dayCount": 2
+                }
+                """,
+                Map.of(OWNER_HEADER, author, IDEMPOTENCY_HEADER, planKey)
+        );
+        assertThat(createReplay.statusCode()).isEqualTo(200);
+        assertThat(createReplay.body()).isEqualTo(createResponse.body());
+        assertThat(createReplay.headers().firstValue("Location"))
+                .isEqualTo(createResponse.headers().firstValue("Location"));
+        assertThat(etag(createReplay)).isEqualTo(sourceEtag);
+
+        HttpResponse<String> createConflict = request(
+                "POST",
+                "/api/v1/plans",
+                """
+                {
+                  "title": "Different plan",
+                  "destination": "Seoul",
+                  "zoneId": "Asia/Seoul",
+                  "startDate": "2028-02-28",
+                  "dayCount": 2
+                }
+                """,
+                Map.of(OWNER_HEADER, author, IDEMPOTENCY_HEADER, planKey)
+        );
+        assertProblem(createConflict, 409, "idempotency_key_conflict");
 
         HttpResponse<String> emptyPlan = request(
                 "POST",
@@ -335,7 +497,10 @@ class TravelPlanHttpAcceptanceTest {
                   "dayCount": 1
                 }
                 """,
-                Map.of(OWNER_HEADER, author)
+                Map.of(
+                        OWNER_HEADER, author,
+                        IDEMPOTENCY_HEADER, "empty-plan-" + UUID.randomUUID()
+                )
         );
         assertThat(emptyPlan.statusCode()).isEqualTo(201);
         HttpResponse<String> emptyPublication = request(
@@ -378,6 +543,47 @@ class TravelPlanHttpAcceptanceTest {
         assertThat(secondAdd.statusCode()).isEqualTo(201);
         String secondItemId = jsonString(secondAdd, "$.itemId");
 
+        HttpResponse<String> plans = request(
+                "GET",
+                "/api/v1/plans?limit=1",
+                null,
+                Map.of(OWNER_HEADER, author)
+        );
+        assertThat(plans.statusCode()).isEqualTo(200);
+        assertThat((List<?>) JsonPath.read(plans.body(), "$"))
+                .hasSize(1);
+        assertThat(jsonString(plans, "$[0].planId")).isEqualTo(sourcePlanId);
+        assertThat((Integer) JsonPath.read(plans.body(), "$[0].dayCount")).isEqualTo(2);
+        assertThat((Boolean) JsonPath.read(plans.body(), "$[0].forked")).isFalse();
+        assertThat(objectMap(JsonPath.read(plans.body(), "$[0]")).keySet())
+                .containsExactlyInAnyOrder(
+                        "planId",
+                        "title",
+                        "destination",
+                        "startDate",
+                        "dayCount",
+                        "updatedAt",
+                        "forked"
+                );
+
+        HttpResponse<String> otherOwnersPlans = request(
+                "GET",
+                "/api/v1/plans?limit=100",
+                null,
+                Map.of(OWNER_HEADER, UUID.randomUUID().toString())
+        );
+        assertThat(otherOwnersPlans.statusCode()).isEqualTo(200);
+        assertThat((List<?>) JsonPath.read(otherOwnersPlans.body(), "$"))
+                .isEmpty();
+
+        HttpResponse<String> invalidPlanLimit = request(
+                "GET",
+                "/api/v1/plans?limit=0",
+                null,
+                Map.of(OWNER_HEADER, author)
+        );
+        assertProblem(invalidPlanLimit, 400, "invalid_request");
+
         HttpResponse<String> invalidReorder = request(
                 "PUT",
                 "/api/v1/plans/%s/days/1/items/order".formatted(sourcePlanId),
@@ -407,9 +613,8 @@ class TravelPlanHttpAcceptanceTest {
                 Map.of(OWNER_HEADER, author, "If-Match", sourceEtag)
         );
         assertThat(published.statusCode()).isEqualTo(201);
-        String firstPublicationId = jsonString(published, "$.publicationId");
+        assertPublicSnapshotResponse(published);
         String firstShareToken = jsonString(published, "$.shareToken");
-        assertThat((Object) JsonPath.read(published.body(), "$.sourceAttribution")).isNull();
 
         HttpResponse<String> apiDocsAfterPublication = request(
                 "GET", "/v3/api-docs", null, Map.of()
@@ -424,6 +629,7 @@ class TravelPlanHttpAcceptanceTest {
                 Map.of(OWNER_HEADER, author, "If-Match", sourceEtag)
         );
         assertThat(publishReplay.statusCode()).isEqualTo(200);
+        assertPublicSnapshotResponse(publishReplay);
         assertThat(jsonString(publishReplay, "$.shareToken")).isEqualTo(firstShareToken);
 
         HttpResponse<String> firstSharedSnapshot = request(
@@ -433,6 +639,8 @@ class TravelPlanHttpAcceptanceTest {
                 Map.of()
         );
         assertThat(firstSharedSnapshot.statusCode()).isEqualTo(200);
+        assertPublicSnapshotResponse(firstSharedSnapshot);
+        assertThat(jsonString(firstSharedSnapshot, "$.shareToken")).isEqualTo(firstShareToken);
         assertThat(jsonString(firstSharedSnapshot, "$.plan.startDate")).isEqualTo("2028-02-28");
 
         HttpResponse<String> missingIdempotencyKey = request(
@@ -470,18 +678,21 @@ class TravelPlanHttpAcceptanceTest {
                 )
         );
         assertThat(forked.statusCode()).isEqualTo(201);
+        assertSafePlanResponse(forked, true);
         String forkPlanId = jsonString(forked, "$.planId");
         String forkFirstItemId = jsonString(forked, "$.days[0].items[0].itemId");
         String forkSecondItemId = jsonString(forked, "$.days[0].items[1].itemId");
         assertThat(jsonString(forked, "$.startDate")).isEqualTo("2029-04-05");
-        assertThat(jsonString(
-                forked,
-                "$.sourceAttribution.immediate.publicationId"
-        )).isEqualTo(firstPublicationId);
-        assertThat(jsonString(
-                forked,
-                "$.sourceAttribution.root.publicationId"
-        )).isEqualTo(firstPublicationId);
+
+        HttpResponse<String> forkedPlanList = request(
+                "GET",
+                "/api/v1/plans?limit=1",
+                null,
+                Map.of(OWNER_HEADER, remixer)
+        );
+        assertThat(forkedPlanList.statusCode()).isEqualTo(200);
+        assertThat(jsonString(forkedPlanList, "$[0].planId")).isEqualTo(forkPlanId);
+        assertThat((Boolean) JsonPath.read(forkedPlanList.body(), "$[0].forked")).isTrue();
 
         HttpResponse<String> ownedFork = request(
                 "GET",
@@ -490,14 +701,7 @@ class TravelPlanHttpAcceptanceTest {
                 Map.of(OWNER_HEADER, remixer)
         );
         assertThat(ownedFork.statusCode()).isEqualTo(200);
-        assertThat(jsonString(
-                ownedFork,
-                "$.sourceAttribution.immediate.publicationId"
-        )).isEqualTo(firstPublicationId);
-        assertThat(jsonString(
-                ownedFork,
-                "$.sourceAttribution.root.publicationId"
-        )).isEqualTo(firstPublicationId);
+        assertSafePlanResponse(ownedFork, true);
 
         HttpResponse<String> forkReplay = request(
                 "POST",
@@ -511,6 +715,7 @@ class TravelPlanHttpAcceptanceTest {
                 )
         );
         assertThat(forkReplay.statusCode()).isEqualTo(200);
+        assertSafePlanResponse(forkReplay, true);
         assertThat(jsonString(forkReplay, "$.planId")).isEqualTo(forkPlanId);
         assertThat(forkReplay.body()).isEqualTo(forked.body());
 
@@ -608,11 +813,8 @@ class TravelPlanHttpAcceptanceTest {
                 Map.of(OWNER_HEADER, remixer, "If-Match", etag(forked))
         );
         assertThat(movedFork.statusCode()).isEqualTo(200);
+        assertSafePlanResponse(movedFork, true);
         assertThat(jsonString(movedFork, "$.days[1].date")).isEqualTo("2030-06-11");
-        assertThat(jsonString(
-                movedFork,
-                "$.sourceAttribution.root.publicationId"
-        )).isEqualTo(firstPublicationId);
 
         HttpResponse<String> forkAdd = request(
                 "POST",
@@ -653,6 +855,7 @@ class TravelPlanHttpAcceptanceTest {
                 )
         );
         assertThat(replayAfterIndependentEdit.statusCode()).isEqualTo(200);
+        assertSafePlanResponse(replayAfterIndependentEdit, true);
         assertThat(jsonString(replayAfterIndependentEdit, "$.planId")).isEqualTo(forkPlanId);
         assertThat(jsonString(replayAfterIndependentEdit, "$.startDate"))
                 .isEqualTo("2030-06-10");
@@ -666,16 +869,8 @@ class TravelPlanHttpAcceptanceTest {
                 Map.of(OWNER_HEADER, remixer, "If-Match", etag(editedFork))
         );
         assertThat(reShared.statusCode()).isEqualTo(201);
-        String secondPublicationId = jsonString(reShared, "$.publicationId");
+        assertPublicSnapshotResponse(reShared);
         String secondShareToken = jsonString(reShared, "$.shareToken");
-        assertThat(jsonString(
-                reShared,
-                "$.sourceAttribution.immediate.publicationId"
-        )).isEqualTo(firstPublicationId);
-        assertThat(jsonString(
-                reShared,
-                "$.sourceAttribution.root.publicationId"
-        )).isEqualTo(firstPublicationId);
 
         HttpResponse<String> forkOfFork = request(
                 "POST",
@@ -689,14 +884,7 @@ class TravelPlanHttpAcceptanceTest {
                 )
         );
         assertThat(forkOfFork.statusCode()).isEqualTo(201);
-        assertThat(jsonString(
-                forkOfFork,
-                "$.sourceAttribution.immediate.publicationId"
-        )).isEqualTo(secondPublicationId);
-        assertThat(jsonString(
-                forkOfFork,
-                "$.sourceAttribution.root.publicationId"
-        )).isEqualTo(firstPublicationId);
+        assertSafePlanResponse(forkOfFork, true);
         assertThat(jsonString(
                 forkOfFork,
                 "$.days[0].items[0].note"
@@ -735,7 +923,10 @@ class TravelPlanHttpAcceptanceTest {
                   "dayCount": 2
                 }
                 """,
-                Map.of(OWNER_HEADER, owner)
+                Map.of(
+                        OWNER_HEADER, owner,
+                        IDEMPOTENCY_HEADER, "extended-plan-" + UUID.randomUUID()
+                )
         );
 
         assertThat(created.statusCode()).isEqualTo(201);
@@ -813,6 +1004,20 @@ class TravelPlanHttpAcceptanceTest {
                 .contains(expectedCodes);
     }
 
+    private static void assertResponseSchema(
+            Map<String, Object> operation,
+            String responseCode,
+            String schemaName
+    ) {
+        Map<String, Object> response = objectMap(
+                objectMap(operation.get("responses")).get(responseCode)
+        );
+        Map<String, Object> content = objectMap(response.get("content"));
+        Map<String, Object> applicationJson = objectMap(content.get("application/json"));
+        assertThat(objectMap(applicationJson.get("schema")).get("$ref"))
+                .isEqualTo("#/components/schemas/" + schemaName);
+    }
+
     private static void assertProblemResponsesUseProblemJson(
             Map<String, Map<String, Object>> operations
     ) {
@@ -878,12 +1083,7 @@ class TravelPlanHttpAcceptanceTest {
                 "PlanItem.itemId",
                 "PlanItem.placeId",
                 "PlanResponse.planId",
-                "PublicationSource.ownerId",
-                "PublicationSource.planId",
-                "PublicationSource.publicationId",
-                "PublishedPlan.publicationId",
-                "PublishedPlan.publisherOwnerId",
-                "PublishedPlan.sourcePlanId",
+                "PlanSummaryResponse.planId",
                 "ReorderItemsRequest.itemIds"
         );
         Set<String> documentedUuidProperties = new HashSet<>();
@@ -926,6 +1126,7 @@ class TravelPlanHttpAcceptanceTest {
                 "DayResponse.date",
                 "ForkSharedPlanRequest.startDate",
                 "PlanResponse.startDate",
+                "PlanSummaryResponse.startDate",
                 "PublishedPlanSnapshot.startDate",
                 "TravelDay.date"
         );
@@ -976,6 +1177,47 @@ class TravelPlanHttpAcceptanceTest {
 
     private static String jsonString(HttpResponse<String> response, String path) {
         return JsonPath.read(response.body(), path);
+    }
+
+    private static void assertSafePlanResponse(
+            HttpResponse<String> response,
+            boolean expectedForked
+    ) {
+        assertThat(objectMap(JsonPath.read(response.body(), "$"))).containsOnlyKeys(
+                "planId",
+                "title",
+                "destination",
+                "zoneId",
+                "startDate",
+                "version",
+                "contentRevision",
+                "days",
+                "forked"
+        );
+        assertThat((Boolean) JsonPath.read(response.body(), "$.forked"))
+                .isEqualTo(expectedForked);
+        assertThat(response.body()).doesNotContain(
+                "sourceAttribution",
+                "publisherOwnerId",
+                "sourcePlanId",
+                "publicationId",
+                "ownerId"
+        );
+    }
+
+    private static void assertPublicSnapshotResponse(HttpResponse<String> response) {
+        assertThat(objectMap(JsonPath.read(response.body(), "$"))).containsOnlyKeys(
+                "shareToken",
+                "publishedAt",
+                "plan"
+        );
+        assertThat(response.body()).doesNotContain(
+                "sourceAttribution",
+                "publisherOwnerId",
+                "sourcePlanId",
+                "publicationId",
+                "ownerId"
+        );
     }
 
     private static String etag(HttpResponse<String> response) {

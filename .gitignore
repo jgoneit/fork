@@ -37,6 +37,11 @@ replay_pid*
 # Gradle
 .gradle/
 build/
+apps/backend/bin/
+
+# Seal local runtime state
+.seal/tasks/
+.seal/evidence/
 
 # IDEs
 .idea/

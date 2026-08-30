@@ -5,20 +5,22 @@ import io.github.jgoneit.fork.places.PlaceId;
 import io.github.jgoneit.fork.planning.AddPlanItemCommand;
 import io.github.jgoneit.fork.planning.ChangeStartDateCommand;
 import io.github.jgoneit.fork.planning.CreateTravelPlanCommand;
+import io.github.jgoneit.fork.planning.CreateTravelPlanResult;
 import io.github.jgoneit.fork.planning.OwnerId;
 import io.github.jgoneit.fork.planning.PlanItemId;
 import io.github.jgoneit.fork.planning.PlanItemResult;
 import io.github.jgoneit.fork.planning.ReorderPlanItemsCommand;
-import io.github.jgoneit.fork.planning.SourceAttributionResult;
 import io.github.jgoneit.fork.planning.TravelDayResult;
 import io.github.jgoneit.fork.planning.TravelPlanFacade;
 import io.github.jgoneit.fork.planning.TravelPlanId;
 import io.github.jgoneit.fork.planning.TravelPlanResult;
+import io.github.jgoneit.fork.planning.TravelPlanSummaryResult;
 import io.github.jgoneit.fork.planning.internal.PlanningException;
 import io.github.jgoneit.fork.planning.internal.domain.TravelPlan;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -40,6 +42,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
@@ -56,7 +59,10 @@ import java.util.UUID;
 @Tag(name = "여행 계획", description = "소유자별 편집 가능한 여행 계획과 일차별 항목을 관리합니다.")
 public class TravelPlanController {
 
+    private static final String DEFAULT_LIST_LIMIT = "50";
+    private static final int MAX_LIST_LIMIT = 100;
     static final String OWNER_HEADER = "X-Demo-Owner-Id";
+    static final String IDEMPOTENCY_HEADER = "Idempotency-Key";
     private static final String OWNER_ID_EXAMPLE = "d76d885f-da63-468f-a4f1-3aab4934b97d";
     private static final String PLAN_ID_EXAMPLE = "a7fe0c16-f62a-40a8-82e8-26809172f636";
     private static final String PLACE_ID_EXAMPLE = "6d48fb2a-eb0a-48c6-8fd0-9cb0d06a164a";
@@ -74,7 +80,7 @@ public class TravelPlanController {
                 {"dayNumber": 1, "date": "2028-02-28", "items": []},
                 {"dayNumber": 2, "date": "2028-02-29", "items": []}
               ],
-              "sourceAttribution": null
+              "forked": false
             }
             """;
     private static final String CHANGED_START_DATE_RESPONSE_EXAMPLE = """
@@ -90,7 +96,7 @@ public class TravelPlanController {
                 {"dayNumber": 1, "date": "2032-01-01", "items": []},
                 {"dayNumber": 2, "date": "2032-01-02", "items": []}
               ],
-              "sourceAttribution": null
+              "forked": false
             }
             """;
     private static final String ITEM_RESPONSE_EXAMPLE = """
@@ -219,11 +225,74 @@ public class TravelPlanController {
               "code": "if_match_required"
             }
             """;
+    private static final String IDEMPOTENCY_CONFLICT_EXAMPLE = """
+            {
+              "type": "urn:fork:problem:idempotency_key_conflict",
+              "title": "Conflict",
+              "status": 409,
+              "detail": "Idempotency-Key was already used with a different request",
+              "code": "idempotency_key_conflict"
+            }
+            """;
 
     private final TravelPlanFacade facade;
 
     public TravelPlanController(TravelPlanFacade facade) {
         this.facade = facade;
+    }
+
+    @GetMapping
+    @Operation(
+            operationId = "listTravelPlans",
+            summary = "내 여행 계획 목록 조회",
+            description = "데모 소유자의 계획을 최근 변경 순으로 조회합니다. "
+                    + "변경 시각이 같으면 계획 UUID 오름차순으로 순서를 고정합니다."
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "여행 계획 목록 조회 완료",
+                    content = @Content(
+                            mediaType = "application/json",
+                            array = @ArraySchema(schema = @Schema(implementation = PlanSummaryResponse.class))
+                    )
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "소유자 UUID 또는 limit가 올바르지 않음",
+                    content = @Content(
+                            mediaType = "application/problem+json",
+                            schema = @Schema(implementation = ApiProblemResponse.class),
+                            examples = @ExampleObject(
+                                    name = "잘못된 요청",
+                                    value = INVALID_REQUEST_EXAMPLE
+                            )
+                    )
+            )
+    })
+    public List<PlanSummaryResponse> list(
+            @Parameter(
+                    description = "데모용 소유자 UUID. 인증 수단이 아닙니다.",
+                    required = true,
+                    example = OWNER_ID_EXAMPLE,
+                    schema = @Schema(type = "string", format = "uuid")
+            )
+            @RequestHeader(OWNER_HEADER) String ownerHeader,
+            @Parameter(
+                    description = "반환할 최대 여행 계획 수. 1부터 100까지 허용합니다.",
+                    schema = @Schema(
+                            type = "integer",
+                            minimum = "1",
+                            maximum = "100",
+                            defaultValue = DEFAULT_LIST_LIMIT
+                    )
+            )
+            @RequestParam(defaultValue = DEFAULT_LIST_LIMIT)
+            @Min(1) @Max(MAX_LIST_LIMIT) int limit
+    ) {
+        return facade.list(ownerId(ownerHeader), limit).stream()
+                .map(PlanSummaryResponse::from)
+                .toList();
     }
 
     @PostMapping
@@ -236,6 +305,30 @@ public class TravelPlanController {
                     """
     )
     @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "동일한 멱등 요청을 재생해 기존 여행 계획을 반환함",
+                    headers = {
+                            @Header(
+                                    name = "Location",
+                                    description = "기존 여행 계획의 조회 URI",
+                                    schema = @Schema(type = "string", format = "uri")
+                            ),
+                            @Header(
+                                    name = "ETag",
+                                    description = "현재 계획의 낙관적 잠금 버전",
+                                    schema = @Schema(type = "string", example = "\"0\"")
+                            )
+                    },
+                    content = @Content(
+                            mediaType = "application/json",
+                            schema = @Schema(implementation = PlanResponse.class),
+                            examples = @ExampleObject(
+                                    name = "기존 여행 계획",
+                                    value = PLAN_RESPONSE_EXAMPLE
+                            )
+                    )
+            ),
             @ApiResponse(
                     responseCode = "201",
                     description = "여행 계획 생성 완료",
@@ -262,7 +355,7 @@ public class TravelPlanController {
             ),
             @ApiResponse(
                     responseCode = "400",
-                    description = "소유자 헤더, 요청 본문 또는 타임존이 올바르지 않음",
+                    description = "멱등 키가 누락되거나 소유자 헤더, 요청 본문 또는 타임존이 올바르지 않음",
                     content = @Content(
                             mediaType = "application/problem+json",
                             schema = @Schema(implementation = ApiProblemResponse.class),
@@ -276,6 +369,18 @@ public class TravelPlanController {
                                             value = INVALID_REQUEST_EXAMPLE
                                     )
                             }
+                    )
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "같은 소유자의 같은 멱등 키가 다른 계획 생성 요청에 이미 사용됨",
+                    content = @Content(
+                            mediaType = "application/problem+json",
+                            schema = @Schema(implementation = ApiProblemResponse.class),
+                            examples = @ExampleObject(
+                                    name = "멱등 키 충돌",
+                                    value = IDEMPOTENCY_CONFLICT_EXAMPLE
+                            )
                     )
             ),
             @ApiResponse(
@@ -299,21 +404,33 @@ public class TravelPlanController {
                     schema = @Schema(type = "string", format = "uuid")
             )
             @RequestHeader(OWNER_HEADER) String ownerHeader,
+            @Parameter(
+                    name = IDEMPOTENCY_HEADER,
+                    description = "소유자별 계획 생성 요청을 식별하는 필수 멱등 키입니다. 최대 128자입니다.",
+                    required = true,
+                    example = "create-seoul-plan-001",
+                    schema = @Schema(type = "string", maxLength = 128)
+            )
+            @RequestHeader(value = IDEMPOTENCY_HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody CreatePlanRequest request
     ) {
-        TravelPlanResult result = facade.create(new CreateTravelPlanCommand(
+        CreateTravelPlanResult operation = facade.create(new CreateTravelPlanCommand(
                 ownerId(ownerHeader),
                 request.title(),
                 request.destination(),
                 request.zoneId(),
                 request.startDate(),
                 request.dayCount()
-        ));
+        ), idempotencyKey);
+        TravelPlanResult result = operation.plan();
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{planId}")
                 .buildAndExpand(result.planId().value())
                 .toUri();
-        return ResponseEntity.created(location)
+        ResponseEntity.BodyBuilder response = operation.created()
+                ? ResponseEntity.created(location)
+                : ResponseEntity.ok().location(location);
+        return response
                 .header(HttpHeaders.ETAG, etag(result.version()))
                 .body(PlanResponse.from(result));
     }
@@ -1019,11 +1136,11 @@ public class TravelPlanController {
             )
             List<DayResponse> days,
             @Schema(
-                    description = "공유 계획에서 복제된 경우의 직전 출처와 최초 출처. 직접 만든 계획은 null입니다.",
-                    nullable = true,
+                    description = "공유 계획에서 복제된 계획인지 여부",
+                    example = "false",
                     requiredMode = Schema.RequiredMode.REQUIRED
             )
-            SourceAttributionResult sourceAttribution
+            boolean forked
     ) {
 
         static PlanResponse from(TravelPlanResult result) {
@@ -1036,7 +1153,53 @@ public class TravelPlanController {
                     result.version(),
                     result.contentRevision(),
                     result.days().stream().map(DayResponse::from).toList(),
-                    result.sourceAttribution()
+                    result.sourceAttribution() != null
+            );
+        }
+    }
+
+    @Schema(name = "PlanSummaryResponse", description = "내 여행 계획 목록의 한 항목")
+    public record PlanSummaryResponse(
+            @Schema(
+                    description = "여행 계획 UUID",
+                    format = "uuid",
+                    example = PLAN_ID_EXAMPLE,
+                    requiredMode = Schema.RequiredMode.REQUIRED
+            )
+            UUID planId,
+            @Schema(description = "여행 계획 제목", example = "서울 주말 여행")
+            String title,
+            @Schema(description = "여행 목적지", example = "서울")
+            String destination,
+            @Schema(
+                    description = "ISO-8601 여행 시작일",
+                    type = "string",
+                    pattern = "^(?:[0-9]{4}|\\+[0-9]{5,7})-[0-9]{2}-[0-9]{2}$",
+                    example = "+10000-01-01"
+            )
+            LocalDate startDate,
+            @Schema(description = "여행 일수", example = "2", minimum = "1", maximum = "365")
+            int dayCount,
+            @Schema(
+                    description = "계획을 마지막으로 변경한 시각",
+                    type = "string",
+                    format = "date-time",
+                    example = "2028-04-01T02:03:04Z"
+            )
+            java.time.Instant updatedAt,
+            @Schema(description = "공유 계획에서 복제된 계획인지 여부", example = "false")
+            boolean forked
+    ) {
+
+        static PlanSummaryResponse from(TravelPlanSummaryResult result) {
+            return new PlanSummaryResponse(
+                    result.planId().value(),
+                    result.title(),
+                    result.destination(),
+                    result.startDate(),
+                    result.dayCount(),
+                    result.updatedAt(),
+                    result.forked()
             );
         }
     }

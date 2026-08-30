@@ -4,7 +4,6 @@ import io.github.jgoneit.fork.ApiProblemResponse;
 import io.github.jgoneit.fork.planning.OwnerId;
 import io.github.jgoneit.fork.planning.PublishTravelPlanCommand;
 import io.github.jgoneit.fork.planning.PublishTravelPlanResult;
-import io.github.jgoneit.fork.planning.PublishedPlanResult;
 import io.github.jgoneit.fork.planning.SharedPlanFacade;
 import io.github.jgoneit.fork.planning.TravelPlanId;
 import io.github.jgoneit.fork.planning.internal.PlanningException;
@@ -68,7 +67,9 @@ public class PlanPublicationController {
                             },
                             content = @Content(
                                     mediaType = "application/json",
-                                    schema = @Schema(implementation = PublishedPlanResult.class)
+                                    schema = @Schema(
+                                            implementation = SharedPlanController.SharedPlanResponse.class
+                                    )
                             )
                     ),
                     @ApiResponse(
@@ -93,7 +94,9 @@ public class PlanPublicationController {
                             },
                             content = @Content(
                                     mediaType = "application/json",
-                                    schema = @Schema(implementation = PublishedPlanResult.class)
+                                    schema = @Schema(
+                                            implementation = SharedPlanController.SharedPlanResponse.class
+                                    )
                             )
                     ),
                     @ApiResponse(
@@ -147,7 +150,7 @@ public class PlanPublicationController {
             }
     )
     @PostMapping
-    public ResponseEntity<PublishedPlanResult> publish(
+    public ResponseEntity<SharedPlanController.SharedPlanResponse> publish(
             @Parameter(
                     name = OWNER_HEADER,
                     description = "데모용 소유자 UUID입니다. 인증 또는 인가 수단이 아닙니다.",
@@ -188,7 +191,7 @@ public class PlanPublicationController {
                 : ResponseEntity.ok().location(location);
         return response
                 .header(HttpHeaders.ETAG, etag(expectedVersion))
-                .body(operation.publication());
+                .body(SharedPlanController.SharedPlanResponse.from(operation.publication()));
     }
 
     private static OwnerId ownerId(String header) {
