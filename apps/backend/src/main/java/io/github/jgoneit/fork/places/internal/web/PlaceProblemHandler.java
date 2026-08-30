@@ -1,6 +1,7 @@
 package io.github.jgoneit.fork.places.internal.web;
 
 import io.github.jgoneit.fork.places.PlaceNotFoundException;
+import io.github.jgoneit.fork.places.internal.application.PlaceRegistrationException;
 import io.github.jgoneit.fork.places.internal.domain.InvalidPlaceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -11,11 +12,21 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 
 import java.net.URI;
 
 @RestControllerAdvice(assignableTypes = PlaceController.class)
 public class PlaceProblemHandler {
+
+    @ExceptionHandler(PlaceRegistrationException.class)
+    ResponseEntity<ProblemDetail> handleRegistration(PlaceRegistrationException exception) {
+        HttpStatus status = switch (exception.kind()) {
+            case INVALID_REQUEST -> HttpStatus.BAD_REQUEST;
+            case CONFLICT -> HttpStatus.CONFLICT;
+        };
+        return problem(status, exception.code(), exception.getMessage());
+    }
 
     @ExceptionHandler(PlaceNotFoundException.class)
     ResponseEntity<ProblemDetail> handleNotFound(PlaceNotFoundException exception) {
@@ -43,7 +54,8 @@ public class PlaceProblemHandler {
     @ExceptionHandler({
             MethodArgumentNotValidException.class,
             MethodArgumentTypeMismatchException.class,
-            HttpMessageNotReadableException.class
+            HttpMessageNotReadableException.class,
+            HandlerMethodValidationException.class
     })
     ResponseEntity<ProblemDetail> handleBadRequest(Exception exception) {
         return problem(

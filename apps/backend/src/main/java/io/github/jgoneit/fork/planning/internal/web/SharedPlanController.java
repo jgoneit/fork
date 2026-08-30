@@ -5,6 +5,7 @@ import io.github.jgoneit.fork.planning.ForkTravelPlanCommand;
 import io.github.jgoneit.fork.planning.ForkedTravelPlanResult;
 import io.github.jgoneit.fork.planning.OwnerId;
 import io.github.jgoneit.fork.planning.PublishedPlanResult;
+import io.github.jgoneit.fork.planning.PublishedPlanSnapshotResult;
 import io.github.jgoneit.fork.planning.SharedPlanFacade;
 import io.github.jgoneit.fork.planning.internal.PlanningException;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
@@ -56,7 +58,7 @@ public class SharedPlanController {
                             description = "공유 여행 계획을 조회했습니다.",
                             content = @Content(
                                     mediaType = "application/json",
-                                    schema = @Schema(implementation = PublishedPlanResult.class)
+                                    schema = @Schema(implementation = SharedPlanResponse.class)
                             )
                     ),
                     @ApiResponse(
@@ -70,7 +72,7 @@ public class SharedPlanController {
             }
     )
     @GetMapping("/{shareToken}")
-    public PublishedPlanResult getShared(
+    public SharedPlanResponse getShared(
             @Parameter(
                     name = "shareToken",
                     description = "공유 계획에 접근하는 URL-safe 토큰입니다. 비밀값처럼 취급합니다.",
@@ -80,7 +82,7 @@ public class SharedPlanController {
             )
             @PathVariable String shareToken
     ) {
-        return facade.getShared(shareToken);
+        return SharedPlanResponse.from(facade.getShared(shareToken));
     }
 
     @Operation(
@@ -238,6 +240,43 @@ public class SharedPlanController {
 
     private static String etag(long version) {
         return '"' + Long.toString(version) + '"';
+    }
+
+    @Schema(
+            name = "SharedPlanResponse",
+            description = "공개 조회와 발행 응답에 사용하는 최소 여행 계획 스냅샷입니다. "
+                    + "원본 계획과 소유자 식별자는 포함하지 않습니다."
+    )
+    public record SharedPlanResponse(
+            @Schema(
+                    description = "공유 계획에 접근하는 URL-safe 토큰입니다. 비밀값처럼 취급합니다.",
+                    example = "c2FmZS1zeW50aGV0aWMtc2hhcmUtdG9rZW4tMDE",
+                    maxLength = 64,
+                    requiredMode = Schema.RequiredMode.REQUIRED
+            )
+            String shareToken,
+            @Schema(
+                    description = "스냅샷이 공개된 시각입니다.",
+                    type = "string",
+                    format = "date-time",
+                    example = "2028-04-01T02:03:04Z",
+                    requiredMode = Schema.RequiredMode.REQUIRED
+            )
+            Instant publishedAt,
+            @Schema(
+                    description = "공개 시점에 고정된 여행 계획 내용입니다.",
+                    requiredMode = Schema.RequiredMode.REQUIRED
+            )
+            PublishedPlanSnapshotResult plan
+    ) {
+
+        static SharedPlanResponse from(PublishedPlanResult result) {
+            return new SharedPlanResponse(
+                    result.shareToken(),
+                    result.publishedAt(),
+                    result.plan()
+            );
+        }
     }
 
     @Schema(

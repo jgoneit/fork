@@ -3,14 +3,19 @@ package io.github.jgoneit.fork.planning.internal.web;
 import io.github.jgoneit.fork.places.PlaceId;
 import io.github.jgoneit.fork.planning.AddPlanItemCommand;
 import io.github.jgoneit.fork.planning.CreateTravelPlanCommand;
+import io.github.jgoneit.fork.planning.CreateTravelPlanResult;
 import io.github.jgoneit.fork.planning.OwnerId;
 import io.github.jgoneit.fork.planning.PlaceDisplaySnapshotResult;
 import io.github.jgoneit.fork.planning.PlanItemId;
 import io.github.jgoneit.fork.planning.PlanItemResult;
+import io.github.jgoneit.fork.planning.PublicationId;
+import io.github.jgoneit.fork.planning.PublicationSourceResult;
+import io.github.jgoneit.fork.planning.SourceAttributionResult;
 import io.github.jgoneit.fork.planning.TravelDayResult;
 import io.github.jgoneit.fork.planning.TravelPlanFacade;
 import io.github.jgoneit.fork.planning.TravelPlanId;
 import io.github.jgoneit.fork.planning.TravelPlanResult;
+import io.github.jgoneit.fork.planning.TravelPlanSummaryResult;
 import io.github.jgoneit.fork.planning.internal.PlanningException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +27,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -58,11 +64,13 @@ class TravelPlanControllerTest {
                 LocalDate.of(2028, 2, 28),
                 2
         );
-        when(facade.create(command)).thenReturn(result(0, 1));
+        when(facade.create(command, "plan-key"))
+                .thenReturn(new CreateTravelPlanResult(result(0, 1), true));
         setRequest("POST", "/api/v1/plans");
 
         var response = new TravelPlanController(facade).create(
                 OWNER.toString(),
+                "plan-key",
                 new TravelPlanController.CreatePlanRequest(
                         command.title(),
                         command.destination(),
@@ -78,9 +86,45 @@ class TravelPlanControllerTest {
                 .hasToString("http://localhost:8080/api/v1/plans/" + PLAN);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().planId()).isEqualTo(PLAN);
+        assertThat(response.getBody().forked()).isFalse();
         assertThat(response.getBody().days().getFirst().items().getFirst().placeId())
                 .isEqualTo(PLACE);
-        verify(facade).create(command);
+        verify(facade).create(command, "plan-key");
+    }
+
+    @Test
+    void creationReplayReturnsOkWithTheOriginalLocationAndCurrentEtag() {
+        TravelPlanFacade facade = mock(TravelPlanFacade.class);
+        CreateTravelPlanCommand command = new CreateTravelPlanCommand(
+                new OwnerId(OWNER),
+                "Seoul weekend",
+                "Seoul",
+                "Asia/Seoul",
+                LocalDate.of(2028, 2, 28),
+                2
+        );
+        when(facade.create(command, "plan-key"))
+                .thenReturn(new CreateTravelPlanResult(result(3, 2), false));
+        setRequest("POST", "/api/v1/plans");
+
+        var response = new TravelPlanController(facade).create(
+                OWNER.toString(),
+                "plan-key",
+                new TravelPlanController.CreatePlanRequest(
+                        command.title(),
+                        command.destination(),
+                        command.zoneId(),
+                        command.startDate(),
+                        command.dayCount()
+                )
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getHeaders().getFirst(HttpHeaders.ETAG)).isEqualTo("\"3\"");
+        assertThat(response.getHeaders().getLocation())
+                .hasToString("http://localhost:8080/api/v1/plans/" + PLAN);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().planId()).isEqualTo(PLAN);
     }
 
     @Test
@@ -141,6 +185,55 @@ class TravelPlanControllerTest {
                     assertThat(response.getBody().getProperties())
                             .containsEntry("code", "if_match_required");
                 });
+    }
+
+    @Test
+    void listDelegatesTheOwnerAndBoundAndMapsPlanResponses() {
+        TravelPlanFacade facade = mock(TravelPlanFacade.class);
+        OwnerId ownerId = new OwnerId(OWNER);
+        when(facade.list(ownerId, 25)).thenReturn(List.of(new TravelPlanSummaryResult(
+                new TravelPlanId(PLAN),
+                "Seoul weekend",
+                "Seoul",
+                LocalDate.of(2028, 2, 28),
+                2,
+                Instant.parse("2028-02-01T00:00:00Z"),
+                true
+        )));
+
+        List<TravelPlanController.PlanSummaryResponse> response = new TravelPlanController(facade)
+                .list(OWNER.toString(), 25);
+
+        assertThat(response).extracting(TravelPlanController.PlanSummaryResponse::planId)
+                .containsExactly(PLAN);
+        assertThat(response.getFirst().forked()).isTrue();
+        verify(facade).list(ownerId, 25);
+    }
+
+    @Test
+    void planResponseCollapsesInternalLineageToAForkedFlag() {
+        PublicationSourceResult source = new PublicationSourceResult(
+                new TravelPlanId(UUID.randomUUID()),
+                new PublicationId(UUID.randomUUID()),
+                1,
+                new OwnerId(UUID.randomUUID())
+        );
+        TravelPlanResult internal = result(0, 1);
+        internal = new TravelPlanResult(
+                internal.planId(),
+                internal.title(),
+                internal.destination(),
+                internal.zoneId(),
+                internal.startDate(),
+                internal.version(),
+                internal.contentRevision(),
+                internal.days(),
+                new SourceAttributionResult(source, source)
+        );
+
+        TravelPlanController.PlanResponse response = TravelPlanController.PlanResponse.from(internal);
+
+        assertThat(response.forked()).isTrue();
     }
 
     private static TravelPlanResult result(long version, long revision) {

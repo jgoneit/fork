@@ -218,6 +218,59 @@ class TravelPlanPersistenceIntegrationTest {
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void serializesConcurrentCreationRetriesAndPersistsOneMapping() throws Exception {
+        OwnerId ownerId = new OwnerId(UUID.randomUUID());
+        String idempotencyKey = "plan-concurrent-" + UUID.randomUUID();
+        CreateTravelPlanCommand command = new CreateTravelPlanCommand(
+                ownerId,
+                "Seoul weekend",
+                "Seoul",
+                "Asia/Seoul",
+                LocalDate.of(2028, 2, 28),
+                2
+        );
+
+        List<CreateTravelPlanResult> results = concurrently(
+                () -> plans.create(command, idempotencyKey)
+        );
+
+        assertThat(results).extracting(CreateTravelPlanResult::created)
+                .containsExactlyInAnyOrder(true, false);
+        assertThat(results).extracting(result -> result.plan().planId())
+                .containsOnly(results.getFirst().plan().planId());
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM travel_plans WHERE id = ?",
+                Integer.class,
+                results.getFirst().plan().planId().value()
+        )).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                """
+                SELECT count(*)
+                FROM plan_creation_requests
+                WHERE owner_id = ? AND idempotency_key = ?
+                """,
+                Integer.class,
+                ownerId.value(),
+                idempotencyKey
+        )).isEqualTo(1);
+
+        assertThatThrownBy(() -> plans.create(new CreateTravelPlanCommand(
+                ownerId,
+                "A different plan",
+                "Seoul",
+                "Asia/Seoul",
+                LocalDate.of(2028, 2, 28),
+                2
+        ), idempotencyKey))
+                .isInstanceOf(io.github.jgoneit.fork.planning.internal.PlanningException.class)
+                .satisfies(exception -> assertThat(
+                        ((io.github.jgoneit.fork.planning.internal.PlanningException) exception)
+                                .code()
+                ).isEqualTo("idempotency_key_conflict"));
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void rejectsOneOfTwoConcurrentJpaUpdatesWithOptimisticLocking() throws Exception {
         OwnerId ownerId = new OwnerId(UUID.randomUUID());
         TravelPlanResult created = plans.create(new CreateTravelPlanCommand(
@@ -293,6 +346,27 @@ class TravelPlanPersistenceIntegrationTest {
                 return exception;
             }
         };
+    }
+
+    private static <T> List<T> concurrently(Callable<T> request) throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        Callable<T> synchronizedRequest = () -> {
+            ready.countDown();
+            await(start);
+            return request.call();
+        };
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            Future<T> first = executor.submit(synchronizedRequest);
+            Future<T> second = executor.submit(synchronizedRequest);
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            return List.of(
+                    first.get(20, TimeUnit.SECONDS),
+                    second.get(20, TimeUnit.SECONDS)
+            );
+        }
     }
 
     private static void await(CountDownLatch latch) {
