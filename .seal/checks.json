@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "checks": {
+    "backend-test": {
+      "argv": ["docker", "compose", "run", "--rm", "backend-test"],
+      "required": true,
+      "timeout_seconds": 300
+    },
+    "compose-config": {
+      "argv": ["docker", "compose", "config", "--quiet"],
+      "required": true,
+      "timeout_seconds": 60
+    },
+    "frontend-build": {
+      "argv": ["docker", "compose", "run", "--rm", "frontend-check", "npm", "run", "build"],
+      "required": true,
+      "timeout_seconds": 300
+    },
+    "frontend-lint": {
+      "argv": ["docker", "compose", "run", "--rm", "frontend-check", "npm", "run", "lint"],
+      "required": true,
+      "timeout_seconds": 300
+    },
+    "frontend-test": {
+      "argv": ["docker", "compose", "run", "--rm", "frontend-check", "npm", "run", "test"],
+      "required": true,
+      "timeout_seconds": 300
+    }
+  }
+}
