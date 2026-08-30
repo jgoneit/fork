@@ -99,6 +99,35 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  frontend:
+    build:
+      context: ./apps/frontend
+      target: runtime
+    environment:
+      BACKEND_UPSTREAM: ${FRONTEND_BACKEND_UPSTREAM:-http://backend:8080}
+      PUBLIC_SCHEME: ${FRONTEND_PUBLIC_SCHEME:-http}
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:8080"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -qO- http://127.0.0.1:8080/healthz | grep -qx ok
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
   backend-test:
     profiles:
       - tools
@@ -125,6 +154,29 @@ services:
       - clean
       - test
 
+  frontend-check:
+    profiles:
+      - tools
+    image: node:24.19.0-alpine
+    working_dir: /workspace
+    environment:
+      NPM_CONFIG_CACHE: /npm-cache
+    volumes:
+      - ./apps/frontend:/source:ro
+      - frontend-npm-cache:/npm-cache
+      - type: volume
+        target: /workspace
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=128m
+    entrypoint:
+      - /bin/sh
+      - /source/docker/check-entrypoint.sh
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   vault-data:
   vault-bootstrap-state:
@@ -133,3 +185,4 @@ volumes:
   postgres-data:
   gradle-project-cache:
   gradle-cache:
+  frontend-npm-cache:

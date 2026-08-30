@@ -17,6 +17,10 @@ spring:
         jdbc:
           time_zone: UTC
 
+server:
+  # The backend is private; its trusted frontend proxy overwrites forwarding headers.
+  forward-headers-strategy: framework
+
 management:
   endpoints:
     web:
